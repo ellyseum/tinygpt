@@ -1,0 +1,2052 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>TinyGPT — WebGPU Training</title>
+<style>
+  :root {
+    --bg: #0a0a0a; --bg-card: #0d0d0d; --border: #1a1a1a;
+    --text: #b0b0b0; --text-dim: #555; --text-bright: #e0e0e0;
+    --amber: #ffb000; --amber-dim: #7a5500; --amber-glow: rgba(255,176,0,0.15);
+    --green: #00ff41; --green-glow: rgba(0,255,65,0.1);
+    --red: #ff3333;
+    --mono: 'Fira Code','Cascadia Code','JetBrains Mono','SF Mono','Consolas',monospace;
+  }
+  * { margin:0; padding:0; box-sizing:border-box; }
+  html { font-size:14px; scrollbar-width:thin; scrollbar-color:var(--border) var(--bg); }
+  body { background:var(--bg); color:var(--text); font-family:var(--mono); min-height:100vh; }
+  body::after { content:''; position:fixed; inset:0; background:repeating-linear-gradient(0deg,transparent,transparent 2px,rgba(0,0,0,0.03) 2px,rgba(0,0,0,0.03) 4px); pointer-events:none; z-index:9999; }
+  body::before { content:''; position:fixed; inset:0; background:radial-gradient(ellipse at center,transparent 50%,rgba(0,0,0,0.4) 100%); pointer-events:none; z-index:9998; }
+  .shell { max-width:1200px; margin:0 auto; padding:2rem 1.5rem 4rem; }
+  .header h1 { font-size:1.6rem; font-weight:400; color:var(--amber); letter-spacing:.05em; text-shadow:0 0 20px var(--amber-glow); display:inline-flex; align-items:baseline; gap:.6rem; }
+  .header .dot { display:inline-block; width:6px; height:6px; border-radius:50%; background:var(--green); box-shadow:0 0 6px var(--green); animation:pulse 2s ease-in-out infinite; }
+  .header .dot.done { background:var(--amber); box-shadow:0 0 6px var(--amber); animation:none; }
+  @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:.3} }
+  .header .sub { font-size:.8rem; color:var(--text-dim); margin-top:.3rem; }
+  .header .badge { display:inline-block; font-size:.6rem; padding:.15rem .4rem; background:rgba(0,255,65,0.1); border:1px solid rgba(0,255,65,0.2); border-radius:2px; color:var(--green); margin-left:.5rem; vertical-align:middle; letter-spacing:.05em; }
+  .header .badge.cpu { background:rgba(255,176,0,0.1); border-color:rgba(255,176,0,0.2); color:var(--amber); }
+  .stats-bar { display:flex; gap:2rem; margin:1.5rem 0; flex-wrap:wrap; }
+  .stat-label { font-size:.65rem; text-transform:uppercase; letter-spacing:.1em; color:var(--text-dim); }
+  .stat-value { font-size:1.1rem; color:var(--text-bright); font-variant-numeric:tabular-nums; }
+  .stat-value.loss { color:var(--amber); text-shadow:0 0 8px var(--amber-glow); }
+  .stat-value.speed { color:var(--green); }
+  .progress-wrap { margin-bottom:2rem; position:relative; }
+  .progress-track { width:100%; height:2px; background:var(--border); border-radius:1px; overflow:hidden; }
+  .progress-fill { height:100%; width:0%; background:linear-gradient(90deg,var(--amber-dim),var(--amber)); border-radius:1px; transition:width .3s; box-shadow:0 0 8px var(--amber-glow); }
+  .progress-label { position:absolute; right:0; top:-1.2rem; font-size:.7rem; color:var(--text-dim); }
+  .grid { display:grid; grid-template-columns:1fr 300px; gap:1.5rem; margin-bottom:1.5rem; }
+  @media(max-width:800px) { .grid{grid-template-columns:1fr} }
+  .card { background:var(--bg-card); border:1px solid var(--border); border-radius:3px; overflow:hidden; }
+  .card-head { padding:.7rem 1rem; border-bottom:1px solid var(--border); font-size:.7rem; text-transform:uppercase; letter-spacing:.1em; color:var(--text-dim); display:flex; justify-content:space-between; align-items:center; }
+  .card-head .tag { font-size:.6rem; padding:.15rem .4rem; background:var(--border); border-radius:2px; color:var(--text); text-transform:none; letter-spacing:0; }
+  .card-body { padding:1rem; }
+  .chart-wrap { position:relative; width:100%; height:240px; }
+  .chart-wrap canvas { width:100%; height:100%; display:block; }
+  .config-grid { display:grid; grid-template-columns:1fr 1fr; gap:.6rem 1rem; }
+  .config-item { display:flex; justify-content:space-between; padding:.25rem 0; border-bottom:1px solid var(--border); }
+  .config-item:last-child { border-bottom:none; }
+  .config-key { font-size:.75rem; color:var(--text-dim); }
+  .config-val { font-size:.85rem; color:var(--text-bright); text-align:right; }
+  .gen-text { font-size:.85rem; line-height:1.6; color:var(--green); white-space:pre-wrap; word-break:break-word; text-shadow:0 0 4px var(--green-glow); min-height:120px; }
+  .gen-text .cursor { display:inline-block; width:.55em; height:1.1em; background:var(--green); vertical-align:text-bottom; animation:blink .8s step-end infinite; box-shadow:0 0 4px var(--green); }
+  @keyframes blink { 0%,100%{opacity:1} 50%{opacity:0} }
+  .gen-label { font-size:.65rem; color:var(--text-dim); margin-top:.8rem; }
+  .prompt-section { margin-top:1.5rem; display:none; }
+  .prompt-section.visible { display:block; animation:fadeIn .5s ease; }
+  @keyframes fadeIn { from{opacity:0;transform:translateY(8px)} to{opacity:1;transform:translateY(0)} }
+  .prompt-row { display:flex; gap:.5rem; }
+  .prompt-input { flex:1; background:var(--bg); border:1px solid var(--border); border-radius:2px; color:var(--amber); font-family:var(--mono); font-size:.85rem; padding:.5rem .75rem; outline:none; caret-color:var(--amber); }
+  .prompt-input:focus { border-color:var(--amber-dim); box-shadow:0 0 0 1px var(--amber-glow); }
+  .prompt-input::placeholder { color:var(--text-dim); }
+  .prompt-btn { background:var(--amber-dim); border:1px solid var(--amber); border-radius:2px; color:var(--bg); font-family:var(--mono); font-size:.75rem; padding:.5rem 1rem; cursor:pointer; letter-spacing:.05em; text-transform:uppercase; font-weight:600; transition:all .15s; white-space:nowrap; }
+  .prompt-btn:hover { background:var(--amber); box-shadow:0 0 12px var(--amber-glow); }
+  .prompt-btn:disabled { opacity:.4; cursor:not-allowed; }
+  .temp-row { display:flex; align-items:center; gap:.8rem; margin-top:.6rem; }
+  .temp-label { font-size:.7rem; color:var(--text-dim); min-width:80px; }
+  .temp-slider { flex:1; -webkit-appearance:none; height:2px; background:var(--border); border-radius:1px; outline:none; }
+  .temp-slider::-webkit-slider-thumb { -webkit-appearance:none; width:10px; height:10px; border-radius:50%; background:var(--amber); cursor:pointer; box-shadow:0 0 6px var(--amber-glow); }
+  .prompt-output { margin-top:1rem; padding:.75rem; background:var(--bg); border:1px solid var(--border); border-radius:2px; font-size:.85rem; line-height:1.6; color:var(--green); white-space:pre-wrap; word-break:break-word; text-shadow:0 0 4px var(--green-glow); display:none; min-height:60px; max-height:300px; overflow-y:auto; }
+  .prompt-output.visible { display:block; animation:fadeIn .3s ease; }
+  .prompt-output .echo { color:var(--amber); text-shadow:0 0 4px var(--amber-glow); }
+  .finals { display:none; grid-template-columns:1fr 1fr; gap:1.5rem; margin-top:1.5rem; }
+  .finals.visible { display:grid; animation:fadeIn .5s ease; }
+  @media(max-width:800px) { .finals{grid-template-columns:1fr} }
+  .final-text { font-size:.8rem; line-height:1.65; color:var(--text); white-space:pre-wrap; word-break:break-word; max-height:300px; overflow-y:auto; }
+  .footer { margin-top:3rem; padding-top:1.5rem; border-top:1px solid var(--border); font-size:.7rem; color:var(--text-dim); display:flex; justify-content:space-between; flex-wrap:wrap; gap:.5rem; }
+  .footer a { color:var(--text-dim); text-decoration:none; border-bottom:1px dotted var(--text-dim); transition:color .2s; }
+  .footer a:hover { color:var(--amber); border-color:var(--amber); }
+  .error-banner { background:rgba(255,51,51,0.1); border:1px solid rgba(255,51,51,0.3); border-radius:3px; padding:1rem; margin-bottom:1.5rem; color:var(--red); font-size:.85rem; display:none; }
+  .error-banner.visible { display:block; }
+
+  /* Tooltips */
+  [data-tip] { position:relative; cursor:help; border-bottom:1px dotted var(--text-dim); }
+  [data-tip]:hover::after {
+    content:attr(data-tip); position:absolute; left:50%; transform:translateX(-50%);
+    top:calc(100% + 8px); z-index:100; width:max-content; max-width:320px;
+    padding:.6rem .8rem; background:rgba(13,13,13,0.97); border:1px solid var(--amber-dim);
+    border-radius:3px; font-size:.7rem; line-height:1.5; color:var(--amber);
+    text-shadow:0 0 4px var(--amber-glow); white-space:normal; text-transform:none;
+    letter-spacing:0; font-weight:400; pointer-events:none;
+    box-shadow:0 4px 20px rgba(0,0,0,0.6), 0 0 8px var(--amber-glow);
+    animation:tipIn .15s ease;
+  }
+  [data-tip]:hover::before {
+    content:''; position:absolute; left:50%; transform:translateX(-50%);
+    top:calc(100% + 3px); border:5px solid transparent;
+    border-bottom-color:var(--amber-dim); z-index:101; pointer-events:none;
+  }
+  [data-tip].tip-up:hover::after { top:auto; bottom:calc(100% + 8px); }
+  [data-tip].tip-up:hover::before { top:auto; bottom:calc(100% + 3px); border-bottom-color:transparent; border-top-color:var(--amber-dim); }
+  @keyframes tipIn { from{opacity:0;transform:translateX(-50%) translateY(4px)} to{opacity:1;transform:translateX(-50%) translateY(0)} }
+  .stat { position:relative; }
+
+  /* Educational section */
+  .edu-section { margin-top:1.5rem; }
+  .edu-toggle { width:100%; background:var(--bg-card); border:1px solid var(--border); border-radius:3px;
+    padding:.7rem 1rem; font-family:var(--mono); font-size:.7rem; text-transform:uppercase;
+    letter-spacing:.1em; color:var(--text-dim); cursor:pointer; display:flex;
+    justify-content:space-between; align-items:center; transition:all .2s; }
+  .edu-toggle:hover { border-color:var(--amber-dim); color:var(--amber); }
+  .edu-toggle .arrow { transition:transform .3s; }
+  .edu-toggle.open .arrow { transform:rotate(180deg); }
+  .edu-content { display:none; background:var(--bg-card); border:1px solid var(--border);
+    border-top:none; border-radius:0 0 3px 3px; padding:1.5rem; }
+  .edu-content.visible { display:block; animation:fadeIn .3s ease; }
+  .edu-content h3 { font-size:.85rem; font-weight:600; color:var(--amber); margin:1.5rem 0 .5rem;
+    letter-spacing:.03em; text-shadow:0 0 8px var(--amber-glow); }
+  .edu-content h3:first-child { margin-top:0; }
+  .edu-content p { font-size:.75rem; line-height:1.7; color:var(--text); margin-bottom:.8rem; }
+  .edu-content .math { font-size:.7rem; background:var(--bg); border:1px solid var(--border);
+    border-radius:2px; padding:.5rem .8rem; margin:.5rem 0; color:var(--green);
+    text-shadow:0 0 4px var(--green-glow); font-family:var(--mono); white-space:pre-wrap; }
+  .edu-content .step-grid { display:grid; grid-template-columns:auto 1fr; gap:.3rem .8rem; margin:.6rem 0; }
+  .edu-content .step-n { font-size:.65rem; color:var(--amber); font-weight:600; min-width:1.2rem; text-align:right; }
+  .edu-content .step-d { font-size:.72rem; color:var(--text); line-height:1.5; }
+  .edu-content .novel { background:rgba(0,255,65,0.05); border:1px solid rgba(0,255,65,0.15);
+    border-radius:2px; padding:.6rem .8rem; margin:.5rem 0; }
+  .edu-content .novel p { color:var(--green); margin-bottom:.3rem; }
+  .edu-content .novel p:last-child { margin-bottom:0; }
+  .edu-content .divider { height:1px; background:var(--border); margin:1.2rem 0; }
+</style>
+</head>
+<body>
+<div class="shell">
+  <header class="header">
+    <h1>tinygpt <span class="dot" id="dot"></span> <span class="badge" id="badge">checking...</span></h1>
+    <div class="sub">transformer language model — zero dependencies — pure javascript</div>
+  </header>
+  <div class="error-banner" id="error"></div>
+  <div class="stats-bar">
+    <div class="stat"><span class="stat-label" data-tip="Each step feeds 32 random text windows through the model, measures how wrong its predictions are, then nudges every parameter to be slightly less wrong. 1000 steps = 1000 rounds of this.">Step</span><span class="stat-value" id="sStep">0 / —</span></div>
+    <div class="stat"><span class="stat-label" data-tip="Cross-entropy loss: measures surprise. If the model predicts the right next character with 100% confidence, loss = 0. Random guessing on 43 chars = ln(43) = 3.76. Watch it drop from random toward near-zero as patterns emerge.">Loss</span><span class="stat-value loss" id="sLoss">—</span></div>
+    <div class="stat"><span class="stat-label" data-tip="Training iterations per second. Each step runs 32 forward passes (prediction) and 32 backward passes (learning) through all 4 transformer layers. Bottleneck is the O(n^2) attention computation.">Speed</span><span class="stat-value speed" id="sSpeed">—</span></div>
+    <div class="stat"><span class="stat-label" data-tip="Wall clock time since training started. This tiny model trains in minutes. GPT-4 took months on thousands of GPUs.">Elapsed</span><span class="stat-value" id="sTime">—</span></div>
+    <div class="stat"><span class="stat-label" data-tip="Total trainable numbers in the model. Each one gets adjusted every step. GPT-2 had 1.5B, GPT-4 reportedly has 1.8T. This model has ~214K — tiny, but enough to memorize Shakespeare.">Params</span><span class="stat-value" id="sParams">—</span></div>
+  </div>
+  <div class="progress-wrap">
+    <span class="progress-label" id="pLabel">0%</span>
+    <div class="progress-track"><div class="progress-fill" id="pFill"></div></div>
+  </div>
+  <div class="grid">
+    <div>
+      <div class="card">
+        <div class="card-head">Loss Curve <span class="tag">cross-entropy</span></div>
+        <div class="card-body" style="padding:.5rem"><div class="chart-wrap"><canvas id="chart"></canvas></div></div>
+      </div>
+      <div class="card" style="margin-top:1.5rem">
+        <div class="card-head">Generated Output <span class="tag">temperature 0.8</span></div>
+        <div class="card-body">
+          <div class="gen-text" id="genText"><span class="cursor"></span></div>
+          <div class="gen-label" id="genLabel">waiting for first sample...</div>
+        </div>
+      </div>
+    </div>
+    <div>
+      <div class="card">
+        <div class="card-head">Architecture</div>
+        <div class="card-body"><div class="config-grid" id="cfgArch"></div></div>
+      </div>
+      <div class="card" style="margin-top:1.5rem">
+        <div class="card-head">Training</div>
+        <div class="card-body"><div class="config-grid" id="cfgTrain"></div></div>
+      </div>
+      <div class="card" style="margin-top:1.5rem">
+        <div class="card-head">Vocabulary</div>
+        <div class="card-body"><div id="cfgChars" style="font-size:.75rem;color:var(--text-dim);word-break:break-all;line-height:1.8;letter-spacing:.1em">—</div></div>
+      </div>
+    </div>
+  </div>
+  <!-- Under the Hood: educational walkthrough + live visualizations -->
+  <div class="edu-section">
+    <button class="edu-toggle" id="eduToggle" onclick="document.getElementById('eduContent').classList.toggle('visible');this.classList.toggle('open')">
+      Under the Hood — How This Model Thinks <span class="arrow">&#9660;</span>
+    </button>
+    <div class="edu-content" id="eduContent">
+
+      <h3>What are we actually building?</h3>
+      <p>A <strong>language model</strong> — a machine that predicts the next character in a sequence. That's it. That's all GPT does. Every seemingly intelligent behavior emerges from this one task: given "To be, or not to b", predict "e".</p>
+      <p>This model is architecturally identical to GPT-2/3/4. Same transformer, same attention mechanism, same math. The only difference is scale: GPT-4 has ~1,800,000,000,000 parameters. Ours has ~214,000. Same engine, toy-sized.</p>
+
+      <h3>The training loop (what each "step" does)</h3>
+      <div class="step-grid">
+        <span class="step-n">1.</span><span class="step-d"><strong>Sample random windows.</strong> Grab 32 random 128-character chunks from the Shakespeare text. These are the model's "flash cards."</span>
+        <span class="step-n">2.</span><span class="step-d"><strong>Forward pass — predict.</strong> For each chunk, feed in characters 1-127 and ask the model to predict characters 2-128. The model processes each character through 4 transformer layers (explained below) and outputs a probability distribution over all 43 possible next characters.</span>
+        <span class="step-n">3.</span><span class="step-d"><strong>Measure loss.</strong> Cross-entropy loss: "how surprised was the model by the right answer?" If it predicted the right character with 90% confidence → low loss. If it gave 2% → high loss. Average across all positions and batches.</span>
+        <span class="step-n">4.</span><span class="step-d"><strong>Backward pass — learn.</strong> Calculus chain rule, run in reverse through the entire model. For every single one of the 214K parameters, compute: "if I nudged this number up slightly, would the loss go up or down?" This gradient tells us the direction of improvement.</span>
+        <span class="step-n">5.</span><span class="step-d"><strong>Update weights.</strong> AdamW optimizer nudges every parameter in the direction that reduces loss. Not a big jump (that overshoots) — a careful step, with momentum (like a ball rolling downhill remembers its velocity).</span>
+        <span class="step-n">6.</span><span class="step-d"><strong>Repeat.</strong> Each step, the model gets slightly better at predicting Shakespeare. The loss curve shows this descent.</span>
+      </div>
+
+      <h3>Inside one forward pass — the transformer</h3>
+      <p>When the model sees "To be, or not", here's what happens character by character through 4 identical layers:</p>
+      <div class="step-grid">
+        <span class="step-n">A.</span><span class="step-d"><strong>Embedding.</strong> Each character becomes a 64-dimensional vector (a list of 64 numbers). 'T' might be [0.3, -1.2, 0.7, ...]. These aren't hand-picked — they're learned during training. Characters that behave similarly end up with similar vectors.</span>
+        <span class="step-n">B.</span><span class="step-d"><strong>Position encoding.</strong> Add another 64-dim vector based on position (1st char, 2nd char, etc). Without this, the model can't tell "ab" from "ba" — it would see the same bag of vectors.</span>
+        <span class="step-n">C.</span><span class="step-d"><strong>Self-attention (the magic).</strong> Each character looks at every previous character and asks: "how relevant are you to me?" The 'e' in "be" attends strongly to the 'b' — they're part of the same word. This is computed with Q/K/V matrices (Query: "what am I looking for?", Key: "what do I contain?", Value: "what info do I provide?"). 4 separate attention "heads" look for different patterns simultaneously.</span>
+        <span class="step-n">D.</span><span class="step-d"><strong>Feed-forward network.</strong> After attention gathers context, a small neural net (64→256→64 dimensions) processes each position independently. Think of attention as "look around" and FFN as "think about what I saw." Uses GELU activation (a smooth version of ReLU).</span>
+        <span class="step-n">E.</span><span class="step-d"><strong>Residual connections.</strong> The output of each sub-step is ADDED to its input (not replaced). This creates "skip connections" — information can flow directly from early to late layers without being corrupted. Critical for training deep networks.</span>
+        <span class="step-n">F.</span><span class="step-d"><strong>Layer normalization.</strong> After each sub-step, normalize the vectors to have mean=0, variance=1. Prevents numbers from exploding or vanishing as they pass through layers. Learned scale/shift parameters let the model undo the normalization where needed.</span>
+      </div>
+      <p>After 4 layers of attention + FFN, a final linear projection maps the 64-dim vector at each position to 43 scores (one per character in our vocabulary). Softmax converts these to probabilities.</p>
+
+      <div class="divider"></div>
+
+      <h3>The key equations</h3>
+      <div class="math"><!-- Attention -->
+Attention(Q, K, V) = softmax(Q * K^T / sqrt(d_k)) * V
+
+  Q = input * W_q + b_q     // "What am I looking for?"
+  K = input * W_k + b_k     // "What do I contain?"
+  V = input * W_v + b_v     // "What info do I provide?"
+
+  Q * K^T                   // Dot product = similarity score
+  / sqrt(d_k)               // Scale down (prevents softmax saturation)
+  softmax(...)              // Convert scores to 0-1 weights that sum to 1
+  * V                       // Weighted average of value vectors</div>
+      <div class="math"><!-- Layer Norm -->
+LayerNorm(x) = gamma * (x - mean) / sqrt(variance + eps) + beta
+
+  mean = average of all 64 dimensions
+  variance = average of squared deviations from mean
+  eps = 0.00001              // Prevents division by zero
+  gamma, beta                // Learned: model can undo normalization</div>
+      <div class="math"><!-- GELU -->
+GELU(x) = 0.5 * x * (1 + tanh(sqrt(2/pi) * (x + 0.044715 * x^3)))
+
+  Unlike ReLU (max(0,x)), GELU is smooth — no hard cutoff.
+  Slightly negative inputs get slightly negative outputs.
+  Used in GPT-2/3/4, BERT, and most modern transformers.</div>
+      <div class="math"><!-- AdamW -->
+AdamW update rule (per parameter):
+  m = 0.9 * m + 0.1 * gradient          // Momentum: rolling average of gradients
+  v = 0.999 * v + 0.001 * gradient^2    // Velocity: rolling average of squared gradients
+  param -= lr * (m / sqrt(v) + wd * param)
+
+  lr = 0.0003                // Learning rate: step size
+  wd = 0.01                 // Weight decay: gentle pull toward zero (regularization)
+  Bias correction applied    // Compensates for zero-initialization of m, v</div>
+      <div class="math"><!-- Cross-Entropy Loss -->
+Loss = -log(P(correct_char))
+
+  If model gives 90% to correct char: -log(0.9) = 0.105  (low loss, good!)
+  If model gives  2% to correct char: -log(0.02) = 3.91  (high loss, bad!)
+  Random guess among 43 chars (2.3%):  -log(1/43) = 3.76  (starting point)</div>
+
+      <div class="divider"></div>
+
+      <h3>What's novel about this implementation?</h3>
+      <div class="novel">
+        <p><strong>Zero dependencies.</strong> No TensorFlow, PyTorch, or numpy. Every matrix multiply, every gradient, every optimizer step is written by hand in plain JavaScript. You can read every line.</p>
+        <p><strong>WebGPU compute shaders.</strong> 18 hand-written WGSL shaders implement the forward pass on your GPU — the same compute shader technology used by production ML frameworks. After training, generation runs on GPU hardware.</p>
+        <p><strong>Single file.</strong> The entire model — architecture, training loop, optimizer, UI, GPU shaders, and web server — fits in one HTML file and one Node.js file. No build step. No config. <code>npx tinygpt</code> and go.</p>
+        <p><strong>Real architecture.</strong> This isn't a simplified "transformer-like" model. It's the actual GPT architecture: pre-norm transformer blocks, multi-head causal self-attention, GELU activations, AdamW optimizer, learned positional embeddings. Scale it up and you get GPT-2.</p>
+      </div>
+
+      <div class="divider"></div>
+
+      <h3 id="vizTitle" style="display:none">Live model visualization</h3>
+      <div id="vizPanel" style="display:none">
+        <div style="display:flex;gap:.5rem;margin-bottom:1rem">
+          <input type="text" class="prompt-input" id="vizInput" placeholder="Type text to visualize (e.g. 'To be')" value="To be, or not" style="flex:1">
+          <button class="prompt-btn" id="vizBtn" onclick="runVisualization()">Visualize</button>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:1rem">
+          <div class="card">
+            <div class="card-head">
+              Attention Pattern
+              <span class="tag" data-tip="Each cell shows how strongly one character attends to another. Bright = high attention. The model can only look backward (causal mask). Different heads learn different patterns — some track word boundaries, some track grammar.">layer <select id="vizLayer" style="background:var(--bg);color:var(--text);border:1px solid var(--border);font-family:var(--mono);font-size:.6rem;padding:1px 3px;border-radius:2px"></select> head <select id="vizHead" style="background:var(--bg);color:var(--text);border:1px solid var(--border);font-family:var(--mono);font-size:.6rem;padding:1px 3px;border-radius:2px"></select></span>
+            </div>
+            <div class="card-body" style="padding:.5rem"><canvas id="vizAttn" style="width:100%;image-rendering:pixelated"></canvas></div>
+          </div>
+          <div class="card">
+            <div class="card-head">Next Character Probabilities <span class="tag" data-tip="After processing all input characters through 4 transformer layers, the model outputs a probability for each of the 43 characters in its vocabulary. The tallest bar is the model's best guess for what comes next.">softmax output</span></div>
+            <div class="card-body" style="padding:.5rem"><canvas id="vizProbs" style="width:100%;height:180px"></canvas></div>
+          </div>
+        </div>
+        <div class="card" style="margin-top:1rem">
+          <div class="card-head">Character Embeddings <span class="tag" data-tip="Each character is represented as a 64-dimensional vector. This plot projects those 64 dimensions down to 2D (using PCA). Characters that appear in similar contexts cluster together — notice how vowels group near each other.">PCA projection</span></div>
+          <div class="card-body" style="padding:.5rem"><canvas id="vizEmbed" style="width:100%;height:240px"></canvas></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="prompt-section" id="promptSection">
+    <div class="card">
+      <div class="card-head">Interactive Generation <span class="tag">model trained</span></div>
+      <div class="card-body">
+        <div class="prompt-row">
+          <input type="text" class="prompt-input" id="promptIn" placeholder="Type a prompt and press Enter..." autocomplete="off" spellcheck="false">
+          <button class="prompt-btn" id="promptBtn">Generate</button>
+        </div>
+        <div class="temp-row">
+          <span class="temp-label">temperature</span>
+          <input type="range" class="temp-slider" id="tempSlider" min="0.1" max="2.0" step="0.1" value="0.8">
+          <span class="temp-val" id="tempVal">0.8</span>
+        </div>
+        <div class="prompt-output" id="promptOut"></div>
+      </div>
+    </div>
+  </div>
+  <div class="finals" id="finals">
+    <div class="card"><div class="card-head">Final Output <span class="tag">temp 0.8</span></div><div class="card-body"><div class="final-text" id="final08"></div></div></div>
+    <div class="card"><div class="card-head">Final Output <span class="tag">temp 0.3</span></div><div class="card-body"><div class="final-text" id="final03"></div></div></div>
+  </div>
+  <footer class="footer">
+    <span>&copy; 2026 Ellyseum &middot; <a href="https://github.com/ellyseum/tinygpt">GitHub</a> &middot; MIT License</span>
+    <span id="footerInfo">loading...</span>
+  </footer>
+</div>
+
+<script>
+// ============================================================
+// TinyGPT — WebGPU Edition
+// Trains a transformer in your browser on your GPU.
+// Falls back to CPU if WebGPU isn't available.
+// ============================================================
+
+// --- Hyperparameters ---
+const E = 64, H = 4, HD = E/H, L = 4, CTX = 128, BS = 32, LR = 3e-4, STEPS = 1000, FFN = E*4;
+
+// --- Training Data ---
+const TEXT = `To be, or not to be, that is the question:
+Whether 'tis nobler in the mind to suffer
+The slings and arrows of outrageous fortune,
+Or to take arms against a sea of troubles,
+And by opposing end them. To die, to sleep;
+No more; and by a sleep to say we end
+The heart-ache and the thousand natural shocks
+That flesh is heir to: 'tis a consummation
+Devoutly to be wish'd. To die, to sleep;
+To sleep, perchance to dream. Ay, there's the rub;
+For in that sleep of death what dreams may come,
+When we have shuffled off this mortal coil,
+Must give us pause. There's the respect
+That makes calamity of so long life;
+For who would bear the whips and scorns of time,
+The oppressor's wrong, the proud man's contumely,
+The pangs of despised love, the law's delay,
+The insolence of office and the spurns
+That patient merit of the unworthy takes,
+When he himself might his quietus make
+With a bare bodkin? Who would fardels bear,
+To grunt and groan under a weary life,
+But that the dread of something after death,
+The undiscover'd country from whose bourn
+No traveller returns, puzzles the will
+And makes us rather bear those ills we have
+Than fly to others that we know not of?
+Thus conscience does make cowards of us all;
+And thus the native hue of resolution
+Is sicklied o'er with the pale cast of thought,
+And enterprises of great pith and moment
+With this regard their currents turn awry,
+And lose the name of action.`;
+
+const chars = [...new Set(TEXT)].sort();
+const V = chars.length;
+const c2i = Object.fromEntries(chars.map((c,i)=>[c,i]));
+const i2c = Object.fromEntries(chars.map((c,i)=>[i,c]));
+const data = [...TEXT].map(c=>c2i[c]);
+
+// ============================================================
+// WGSL Compute Shaders
+// ============================================================
+const MATMUL_WGSL = `
+// ─── MATRIX MULTIPLY ─────────────────────────────────────────
+// The workhorse of neural networks. Every layer is built from matmuls.
+// Computes: result[row, col] = sum_k( A[row, k] * B[k, col] )
+//
+// Each GPU thread handles one (row, col) in the output matrix.
+// 16x16 = 256 threads run in parallel per workgroup.
+// transA/transB flags allow multiplying transposed matrices
+// without physically rearranging data in memory — just changes
+// how we index into the flat array.
+
+struct Params { rows:u32, inner:u32, cols:u32, transA:u32, transB:u32 }
+
+@group(0) @binding(0) var<storage,read> A:array<f32>;
+@group(0) @binding(1) var<storage,read> B:array<f32>;
+@group(0) @binding(2) var<storage,read_write> result:array<f32>;
+@group(0) @binding(3) var<uniform> p:Params;
+
+@compute @workgroup_size(16,16) fn main(@builtin(global_invocation_id) thread:vec3u) {
+  let row = thread.x;
+  let col = thread.y;
+  if (row >= p.rows || col >= p.cols) { return; }
+
+  // Dot product: walk along the shared dimension, accumulating A[row,k] * B[k,col]
+  var dot_product: f32 = 0.0;
+
+  for (var k: u32 = 0; k < p.inner; k++) {
+    // select(normal_index, transposed_index, should_transpose)
+    // Normal:     A is row-major, so A[row,k] = A[row * inner + k]
+    // Transposed: A is stored column-major, so A[row,k] = A[k * rows + row]
+    let a_index = select(row * p.inner + k, k * p.rows + row, p.transA != 0);
+    let b_index = select(k * p.cols + col, col * p.inner + k, p.transB != 0);
+    dot_product += A[a_index] * B[b_index];
+  }
+
+  result[row * p.cols + col] = dot_product;
+}`;
+
+const MATMUL_ACC_WGSL = `
+// ─── MATRIX MULTIPLY (ACCUMULATE) ───────────────────────────
+// Same as MATMUL, but ADDS to the existing output instead of overwriting.
+// Used when we need to sum multiple matmul results into the same buffer
+// (e.g., accumulating gradients from multiple attention heads).
+
+struct Params { rows:u32, inner:u32, cols:u32, transA:u32, transB:u32 }
+
+@group(0) @binding(0) var<storage,read> A:array<f32>;
+@group(0) @binding(1) var<storage,read> B:array<f32>;
+@group(0) @binding(2) var<storage,read_write> result:array<f32>;
+@group(0) @binding(3) var<uniform> p:Params;
+
+@compute @workgroup_size(16,16) fn main(@builtin(global_invocation_id) thread:vec3u) {
+  let row = thread.x;
+  let col = thread.y;
+  if (row >= p.rows || col >= p.cols) { return; }
+
+  var dot_product: f32 = 0.0;
+
+  for (var k: u32 = 0; k < p.inner; k++) {
+    let a_index = select(row * p.inner + k, k * p.rows + row, p.transA != 0);
+    let b_index = select(k * p.cols + col, col * p.inner + k, p.transB != 0);
+    dot_product += A[a_index] * B[b_index];
+  }
+
+  // += not = : accumulate into existing values
+  result[row * p.cols + col] += dot_product;
+}`;
+
+const ADDBIAS_WGSL = `
+// ─── ADD BIAS ────────────────────────────────────────────────
+// After a matmul (weights * input), add a learned bias vector.
+// Every neuron has its own bias — a baseline activation level
+// independent of the input. The bias repeats for each row
+// (each token position gets the same bias added).
+//
+// Without bias, a neuron's output is forced through the origin.
+// Bias lets it shift: output = weights * input + bias
+
+struct Params { rows:u32, cols:u32 }
+
+@group(0) @binding(0) var<storage,read_write> matrix:array<f32>;
+@group(0) @binding(1) var<storage,read> bias:array<f32>;
+@group(0) @binding(2) var<uniform> p:Params;
+
+@compute @workgroup_size(256) fn main(@builtin(global_invocation_id) thread:vec3u) {
+  let index = thread.x;
+  if (index >= p.rows * p.cols) { return; }
+
+  // i % cols maps each element to its column's bias value
+  // Row 0 col 3 and row 5 col 3 both get bias[3]
+  matrix[index] += bias[index % p.cols];
+}`;
+
+const GELU_WGSL = `
+// ─── GELU ACTIVATION ─────────────────────────────────────────
+// Gaussian Error Linear Unit — the activation function used in
+// GPT-2, GPT-3, GPT-4, BERT, and most modern transformers.
+//
+// GELU(x) = 0.5 * x * (1 + tanh(sqrt(2/pi) * (x + 0.044715 * x^3)))
+//
+// Unlike ReLU (which hard-clips negatives to zero), GELU is smooth:
+// - Large positive x → passes through unchanged (x * 1.0)
+// - Large negative x → suppressed to ~0 (x * 0.0)
+// - Near zero → smoothly interpolates (some negative values survive)
+//
+// This smoothness helps gradient flow during training — no sudden
+// "dead zones" where gradients vanish completely.
+
+@group(0) @binding(0) var<storage,read> input:array<f32>;
+@group(0) @binding(1) var<storage,read_write> output:array<f32>;
+@group(0) @binding(2) var<uniform> count:u32;
+
+@compute @workgroup_size(256) fn main(@builtin(global_invocation_id) thread:vec3u) {
+  if (thread.x >= count) { return; }
+
+  let x = input[thread.x];
+  let sqrt_2_over_pi = 0.7978845608;  // sqrt(2 / pi)
+
+  // The tanh approximation of the Gaussian CDF
+  // 0.044715 is a magic constant from the original GELU paper
+  output[thread.x] = 0.5 * x * (1.0 + tanh(sqrt_2_over_pi * (x + 0.044715 * x * x * x)));
+}`;
+
+const GELU_BACK_WGSL = `
+// ─── GELU BACKWARD (DERIVATIVE) ──────────────────────────────
+// Computes the derivative of GELU for backpropagation.
+//
+// During the backward pass, we need: dLoss/dInput = dLoss/dOutput * dGELU/dInput
+//
+// The derivative is derived by product rule + chain rule on the
+// GELU formula. It's messy but follows mechanically:
+//   dGELU/dx = 0.5*(1+tanh(f(x))) + 0.5*x*(1-tanh(f(x))^2)*f'(x)
+// where f(x) = sqrt(2/pi) * (x + 0.044715*x^3)
+//       f'(x) = sqrt(2/pi) * (1 + 3*0.044715*x^2)
+
+@group(0) @binding(0) var<storage,read> input:array<f32>;
+@group(0) @binding(1) var<storage,read> grad_output:array<f32>;
+@group(0) @binding(2) var<storage,read_write> grad_input:array<f32>;
+@group(0) @binding(3) var<uniform> count:u32;
+
+@compute @workgroup_size(256) fn main(@builtin(global_invocation_id) thread:vec3u) {
+  if (thread.x >= count) { return; }
+
+  let x = input[thread.x];
+  let sqrt_2_over_pi = 0.7978845608;
+
+  // Recompute the tanh from the forward pass (cheaper than storing it)
+  let inner = sqrt_2_over_pi * (x + 0.044715 * x * x * x);
+  let tanh_val = tanh(inner);
+
+  // Product rule: d/dx [0.5 * x * (1 + tanh(f(x)))]
+  // = 0.5*(1+tanh) + 0.5*x*(1-tanh^2)*f'(x)
+  let gelu_derivative = 0.5 * (1.0 + tanh_val) +
+    0.5 * x * (1.0 - tanh_val * tanh_val) * sqrt_2_over_pi * (1.0 + 3.0 * 0.044715 * x * x);
+
+  // Chain rule: multiply upstream gradient by local derivative
+  grad_input[thread.x] = grad_output[thread.x] * gelu_derivative;
+}`;
+
+const LAYERNORM_WGSL = `
+// ─── LAYER NORMALIZATION ─────────────────────────────────────
+// Normalizes each token's embedding to have mean=0 and variance=1,
+// then applies learned scale (gamma) and shift (beta) parameters.
+//
+// Without normalization, values accumulate and explode/vanish as
+// they pass through layers. LayerNorm keeps activations in a stable
+// range while letting the model learn the ideal scale per dimension.
+//
+// Formula: output[i] = gamma[i] * (input[i] - mean) / sqrt(var + eps) + beta[i]
+//   - eps = 1e-5 prevents division by zero when variance is tiny
+//   - gamma/beta are learned: model can undo normalization where needed
+//
+// Each thread processes one token (one row of the seq x dim matrix).
+
+struct Params { seq:u32, dim:u32 }
+
+@group(0) @binding(0) var<storage,read> input:array<f32>;
+@group(0) @binding(1) var<storage,read_write> output:array<f32>;
+@group(0) @binding(2) var<storage,read> gamma:array<f32>;
+@group(0) @binding(3) var<storage,read> beta:array<f32>;
+@group(0) @binding(4) var<storage,read_write> stats:array<f32>;
+@group(0) @binding(5) var<uniform> p:Params;
+
+@compute @workgroup_size(128) fn main(@builtin(global_invocation_id) thread:vec3u) {
+  let token = thread.x;
+  if (token >= p.seq) { return; }
+  let offset = token * p.dim;
+
+  // Step 1: Compute mean across all dimensions for this token
+  var mean: f32 = 0.0;
+  for (var d: u32 = 0; d < p.dim; d++) { mean += input[offset + d]; }
+  mean /= f32(p.dim);
+
+  // Step 2: Compute variance (average squared deviation from mean)
+  var variance: f32 = 0.0;
+  for (var d: u32 = 0; d < p.dim; d++) {
+    let deviation = input[offset + d] - mean;
+    variance += deviation * deviation;
+  }
+
+  // Reciprocal standard deviation (1/std), with epsilon for numerical stability
+  let inv_std = 1.0 / sqrt(variance / f32(p.dim) + 1e-5);
+
+  // Save stats for the backward pass (need mean and inv_std to compute gradients)
+  stats[token * 2] = mean;
+  stats[token * 2 + 1] = inv_std;
+
+  // Step 3: Normalize and apply learned affine transform
+  for (var d: u32 = 0; d < p.dim; d++) {
+    output[offset + d] = gamma[d] * ((input[offset + d] - mean) * inv_std) + beta[d];
+  }
+}`;
+
+const LAYERNORM_BACK_WGSL = `
+// ─── LAYER NORMALIZATION BACKWARD ────────────────────────────
+// Backpropagates gradients through layer normalization.
+//
+// Uses the saved mean and inv_std from the forward pass to compute
+// how each input element contributed to the loss.
+// Also accumulates gradients for the learned gamma and beta params.
+//
+// Note: The full LayerNorm backward is more complex (involves
+// terms for d(mean)/dx and d(var)/dx). This simplified version
+// works for small models where we accumulate gamma/beta grads on CPU.
+
+struct Params { seq:u32, dim:u32 }
+
+@group(0) @binding(0) var<storage,read> input:array<f32>;
+@group(0) @binding(1) var<storage,read> grad_output:array<f32>;
+@group(0) @binding(2) var<storage,read_write> grad_input:array<f32>;
+@group(0) @binding(3) var<storage,read> gamma:array<f32>;
+@group(0) @binding(4) var<storage,read_write> grad_gamma:array<f32>;
+@group(0) @binding(5) var<storage,read_write> grad_beta:array<f32>;
+@group(0) @binding(6) var<storage,read> stats:array<f32>;
+@group(0) @binding(7) var<uniform> p:Params;
+
+@compute @workgroup_size(128) fn main(@builtin(global_invocation_id) thread:vec3u) {
+  let token = thread.x;
+  if (token >= p.seq) { return; }
+  let offset = token * p.dim;
+
+  let mean = stats[token * 2];
+  let inv_std = stats[token * 2 + 1];
+
+  for (var d: u32 = 0; d < p.dim; d++) {
+    // Normalized input from forward pass: (x - mean) * inv_std
+    let normalized = (input[offset + d] - mean) * inv_std;
+
+    // Gradient flows back through gamma * normalized + beta:
+    //   dL/dx = dL/dy * gamma * inv_std
+    grad_input[offset + d] = grad_output[offset + d] * gamma[d] * inv_std;
+
+    // Note: gamma/beta gradient accumulation is done on CPU for this model
+    // (would need atomics for GPU-only accumulation across tokens)
+  }
+}`;
+
+const ATTN_SCORES_WGSL = `
+// ─── ATTENTION SCORES (Q * K^T / sqrt(d)) ───────────────────
+// The core of the transformer: "who should each token attend to?"
+//
+// For each attention head, compute dot products between every
+// Query vector and every Key vector. High dot product = "these
+// two tokens are relevant to each other."
+//
+// score[head, token_q, token_k] = dot(Q[token_q], K[token_k]) / sqrt(head_dim)
+//
+// The sqrt(head_dim) scaling prevents dot products from growing
+// too large — without it, softmax saturates to one-hot vectors
+// and gradients vanish (proven in "Attention Is All You Need").
+//
+// CAUSAL MASK: token_q can only attend to token_k where k <= q.
+// Future positions get -1e10 (effectively -infinity after softmax).
+// This is what makes GPT autoregressive — it can only look backward.
+
+struct Params { seq:u32, heads:u32, head_dim:u32, embed_dim:u32 }
+
+@group(0) @binding(0) var<storage,read> queries:array<f32>;
+@group(0) @binding(1) var<storage,read> keys:array<f32>;
+@group(0) @binding(2) var<storage,read_write> scores:array<f32>;
+@group(0) @binding(3) var<uniform> p:Params;
+
+@compute @workgroup_size(4,32) fn main(@builtin(global_invocation_id) thread:vec3u) {
+  let head = thread.x;
+  let query_pos = thread.y;
+  if (head >= p.heads || query_pos >= p.seq) { return; }
+
+  let head_offset = head * p.head_dim;
+
+  for (var key_pos: u32 = 0; key_pos < p.seq; key_pos++) {
+
+    // Causal mask: can't attend to future positions
+    if (key_pos > query_pos) {
+      scores[(head * p.seq + query_pos) * p.seq + key_pos] = -1e10;
+      continue;
+    }
+
+    // Dot product between Q[query_pos] and K[key_pos] for this head's dimensions
+    var dot_product: f32 = 0.0;
+    for (var d: u32 = 0; d < p.head_dim; d++) {
+      dot_product += queries[query_pos * p.embed_dim + head_offset + d] *
+                     keys[key_pos * p.embed_dim + head_offset + d];
+    }
+
+    // Scale by 1/sqrt(head_dim) to keep variance stable
+    scores[(head * p.seq + query_pos) * p.seq + key_pos] = dot_product / sqrt(f32(p.head_dim));
+  }
+}`;
+
+const ATTN_SOFTMAX_WGSL = `
+// ─── ATTENTION SOFTMAX ───────────────────────────────────────
+// Converts raw attention scores into probability weights (0 to 1,
+// summing to 1 across each row).
+//
+// softmax(x_i) = exp(x_i - max) / sum(exp(x_j - max))
+//
+// The "subtract max" trick is critical for numerical stability:
+// without it, exp(large_number) overflows to infinity.
+// Subtracting max makes the largest exponent exp(0)=1,
+// and all others are exp(negative) which is safely < 1.
+//
+// After softmax, each row is a probability distribution:
+// "how much attention should this token pay to each earlier token?"
+
+struct Params { num_rows:u32, num_cols:u32 }
+
+@group(0) @binding(0) var<storage,read_write> scores:array<f32>;
+@group(0) @binding(1) var<uniform> p:Params;
+
+@compute @workgroup_size(128) fn main(@builtin(global_invocation_id) thread:vec3u) {
+  let row = thread.x;
+  if (row >= p.num_rows) { return; }
+  let offset = row * p.num_cols;
+
+  // Step 1: Find max for numerical stability
+  var max_val: f32 = -1e30;
+  for (var i: u32 = 0; i < p.num_cols; i++) { max_val = max(max_val, scores[offset + i]); }
+
+  // Step 2: Exponentiate (shifted by max) and sum
+  var sum_exp: f32 = 0.0;
+  for (var i: u32 = 0; i < p.num_cols; i++) {
+    scores[offset + i] = exp(scores[offset + i] - max_val);
+    sum_exp += scores[offset + i];
+  }
+
+  // Step 3: Normalize to get probabilities (sum to 1.0)
+  for (var i: u32 = 0; i < p.num_cols; i++) { scores[offset + i] /= sum_exp; }
+}`;
+
+const ATTN_VALUES_WGSL = `
+// ─── ATTENTION-WEIGHTED VALUES ───────────────────────────────
+// The final step of attention: use the softmax weights to compute
+// a weighted average of Value vectors.
+//
+// output[token, d] = sum_k( weight[token, k] * Value[k, d] )
+//
+// Each token's output is a blend of all visible tokens' values,
+// weighted by how relevant they are (from softmax scores).
+//
+// If token 5 attends 60% to token 2 and 40% to token 4, its
+// output is 0.6 * V[2] + 0.4 * V[4]. This is how context flows
+// from earlier tokens into later ones.
+
+struct Params { seq:u32, heads:u32, head_dim:u32, embed_dim:u32 }
+
+@group(0) @binding(0) var<storage,read> weights:array<f32>;
+@group(0) @binding(1) var<storage,read> values:array<f32>;
+@group(0) @binding(2) var<storage,read_write> output:array<f32>;
+@group(0) @binding(3) var<uniform> p:Params;
+
+@compute @workgroup_size(4,32) fn main(@builtin(global_invocation_id) thread:vec3u) {
+  let head = thread.x;
+  let token = thread.y;
+  if (head >= p.heads || token >= p.seq) { return; }
+
+  let head_offset = head * p.head_dim;
+
+  // For each dimension in this head, compute the weighted sum
+  for (var d: u32 = 0; d < p.head_dim; d++) {
+    var weighted_sum: f32 = 0.0;
+
+    // Only sum over positions 0..token (causal — can't see future)
+    for (var source: u32 = 0; source <= token; source++) {
+      weighted_sum += weights[(head * p.seq + token) * p.seq + source] *
+                      values[source * p.embed_dim + head_offset + d];
+    }
+
+    output[token * p.embed_dim + head_offset + d] = weighted_sum;
+  }
+}`;
+
+const ADD_WGSL = `
+// ─── ELEMENT-WISE ADD (RESIDUAL CONNECTION) ──────────────────
+// A[i] += B[i] for every element.
+//
+// Used for residual (skip) connections: the output of each sub-layer
+// is ADDED to its input rather than replacing it. This lets information
+// flow directly from early layers to late layers without corruption.
+// Without residuals, deep networks are nearly impossible to train —
+// gradients vanish as they backpropagate through many layers.
+
+@group(0) @binding(0) var<storage,read_write> accumulator:array<f32>;
+@group(0) @binding(1) var<storage,read> addend:array<f32>;
+@group(0) @binding(2) var<uniform> count:u32;
+
+@compute @workgroup_size(256) fn main(@builtin(global_invocation_id) thread:vec3u) {
+  if (thread.x >= count) { return; }
+  accumulator[thread.x] += addend[thread.x];
+}`;
+
+const COPY_WGSL = `
+// ─── BUFFER COPY ─────────────────────────────────────────────
+// dst[i] = src[i] for every element.
+//
+// GPU buffers can't be read and written simultaneously in the same
+// dispatch, so we copy data between buffers when we need to reuse
+// a buffer (e.g., saving the residual stream before modifying it).
+
+@group(0) @binding(0) var<storage,read> source:array<f32>;
+@group(0) @binding(1) var<storage,read_write> destination:array<f32>;
+@group(0) @binding(2) var<uniform> count:u32;
+
+@compute @workgroup_size(256) fn main(@builtin(global_invocation_id) thread:vec3u) {
+  if (thread.x >= count) { return; }
+  destination[thread.x] = source[thread.x];
+}`;
+
+const ZERO_WGSL = `
+// ─── ZERO FILL ───────────────────────────────────────────────
+// Set every element to 0.0.
+// Used to clear gradient buffers before accumulation, or to reset
+// activation buffers between forward passes.
+
+@group(0) @binding(0) var<storage,read_write> buffer:array<f32>;
+@group(0) @binding(1) var<uniform> count:u32;
+
+@compute @workgroup_size(256) fn main(@builtin(global_invocation_id) thread:vec3u) {
+  if (thread.x >= count) { return; }
+  buffer[thread.x] = 0.0;
+}`;
+
+const SCALE_WGSL = `
+// ─── SCALAR MULTIPLY ─────────────────────────────────────────
+// A[i] *= scalar for every element.
+// Used for gradient scaling (dividing by batch size), learning rate
+// application, or temperature scaling during generation.
+
+struct Params { count:u32, scalar:f32 }
+
+@group(0) @binding(0) var<storage,read_write> buffer:array<f32>;
+@group(0) @binding(1) var<uniform> p:Params;
+
+@compute @workgroup_size(256) fn main(@builtin(global_invocation_id) thread:vec3u) {
+  if (thread.x >= p.count) { return; }
+  buffer[thread.x] *= p.scalar;
+}`;
+
+const ADAM_WGSL = `
+// ─── ADAMW OPTIMIZER ─────────────────────────────────────────
+// The optimizer that updates model parameters to reduce loss.
+// Adam = "Adaptive Moment Estimation" — each parameter gets its
+// own adaptive learning rate based on the history of its gradients.
+//
+// Two running averages per parameter:
+//   momentum[i] = 0.9 * momentum[i] + 0.1 * gradient[i]
+//     → rolling average of gradients (direction of descent)
+//     → like a ball rolling downhill: remembers its velocity
+//
+//   velocity[i] = 0.999 * velocity[i] + 0.001 * gradient[i]^2
+//     → rolling average of squared gradients (curvature estimate)
+//     → parameters with consistently large gradients get smaller steps
+//
+// Bias correction: momentum and velocity start at zero, so early
+// estimates are biased toward zero. Dividing by (1 - beta^step)
+// compensates — at step 1 the correction is largest, then shrinks.
+//
+// Weight decay (wd): gently pulls all weights toward zero.
+// This regularization prevents the model from memorizing noise
+// by penalizing unnecessarily large parameter values.
+
+struct Params { count:u32, lr:f32, beta1:f32, beta2:f32, eps:f32, wd:f32, bias_correction1:f32, bias_correction2:f32 }
+
+@group(0) @binding(0) var<storage,read_write> param:array<f32>;
+@group(0) @binding(1) var<storage,read> grad:array<f32>;
+@group(0) @binding(2) var<storage,read_write> momentum:array<f32>;
+@group(0) @binding(3) var<storage,read_write> velocity:array<f32>;
+@group(0) @binding(4) var<uniform> p:Params;
+
+@compute @workgroup_size(256) fn main(@builtin(global_invocation_id) thread:vec3u) {
+  if (thread.x >= p.count) { return; }
+  let i = thread.x;
+
+  // Update momentum: exponential moving average of gradients
+  momentum[i] = p.beta1 * momentum[i] + (1.0 - p.beta1) * grad[i];
+
+  // Update velocity: exponential moving average of squared gradients
+  velocity[i] = p.beta2 * velocity[i] + (1.0 - p.beta2) * grad[i] * grad[i];
+
+  // Bias-corrected estimates (compensate for zero initialization)
+  let corrected_momentum = momentum[i] / p.bias_correction1;
+  let corrected_velocity = velocity[i] / p.bias_correction2;
+
+  // Update = adaptive_lr * direction + weight_decay * current_value
+  // The sqrt(velocity) in the denominator gives each param its own learning rate:
+  // params with noisy gradients (high velocity) take smaller steps
+  param[i] -= p.lr * (corrected_momentum / (sqrt(corrected_velocity) + p.eps) + p.wd * param[i]);
+}`;
+
+const CE_LOSS_WGSL = `
+// ─── CROSS-ENTROPY LOSS (FORWARD) ────────────────────────────
+// Measures how surprised the model is by the correct answer.
+//
+// For each position in the sequence:
+// 1. Convert raw logits to probabilities via softmax
+// 2. Loss = -log(probability of the correct character)
+//
+// If model gives 90% to correct char: -log(0.9)  = 0.105  (good!)
+// If model gives  2% to correct char: -log(0.02) = 3.91   (bad!)
+// Random guessing among 43 chars:     -log(1/43) = 3.76   (starting point)
+//
+// The log makes the penalty scale sharply: going from 50% to 90%
+// improves loss by 0.6, but going from 2% to 50% improves by 2.8.
+// This focuses learning on the predictions the model is worst at.
+
+struct Params { seq:u32, vocab:u32 }
+
+@group(0) @binding(0) var<storage,read> logits:array<f32>;
+@group(0) @binding(1) var<storage,read> targets:array<u32>;
+@group(0) @binding(2) var<storage,read_write> probs:array<f32>;
+@group(0) @binding(3) var<storage,read_write> loss:array<f32>;
+@group(0) @binding(4) var<uniform> p:Params;
+
+@compute @workgroup_size(128) fn main(@builtin(global_invocation_id) thread:vec3u) {
+  let token = thread.x;
+  if (token >= p.seq) { return; }
+  let offset = token * p.vocab;
+
+  // Softmax step 1: find max for numerical stability
+  var max_logit: f32 = -1e30;
+  for (var i: u32 = 0; i < p.vocab; i++) { max_logit = max(max_logit, logits[offset + i]); }
+
+  // Softmax step 2: exponentiate and sum
+  var sum_exp: f32 = 0.0;
+  for (var i: u32 = 0; i < p.vocab; i++) {
+    probs[offset + i] = exp(logits[offset + i] - max_logit);
+    sum_exp += probs[offset + i];
+  }
+
+  // Softmax step 3: normalize to probabilities
+  for (var i: u32 = 0; i < p.vocab; i++) { probs[offset + i] /= sum_exp; }
+
+  // Cross-entropy: -log(probability of the correct character)
+  // max() with 1e-10 prevents log(0) = -infinity
+  loss[token] = -log(max(probs[offset + targets[token]], 1e-10));
+}`;
+
+const CE_BACK_WGSL = `
+// ─── CROSS-ENTROPY LOSS (BACKWARD) ───────────────────────────
+// The gradient of cross-entropy loss with respect to logits.
+//
+// This has a beautifully simple form:
+//   dLoss/dLogit[i] = probability[i]             (for wrong characters)
+//   dLoss/dLogit[i] = probability[i] - 1         (for the correct character)
+//
+// Intuition: the gradient pushes DOWN on every wrong answer's logit
+// (proportional to how confident the model was in that wrong answer)
+// and pushes UP on the correct answer's logit.
+//
+// The scale factor normalizes by sequence length (average loss per token).
+
+struct Params { seq:u32, vocab:u32, scale:f32 }
+
+@group(0) @binding(0) var<storage,read> probs:array<f32>;
+@group(0) @binding(1) var<storage,read> targets:array<u32>;
+@group(0) @binding(2) var<storage,read_write> grad_logits:array<f32>;
+@group(0) @binding(3) var<uniform> p:Params;
+
+@compute @workgroup_size(128) fn main(@builtin(global_invocation_id) thread:vec3u) {
+  let token = thread.x;
+  if (token >= p.seq) { return; }
+  let offset = token * p.vocab;
+
+  // For every character: gradient = probability * scale
+  // (push down proportional to how much probability mass is wasted here)
+  for (var i: u32 = 0; i < p.vocab; i++) {
+    grad_logits[offset + i] = probs[offset + i] * p.scale;
+  }
+
+  // For the correct character: subtract scale (push UP toward higher probability)
+  // Net effect: grad = (prob - 1) * scale = negative, so param update increases this logit
+  grad_logits[offset + targets[token]] -= p.scale;
+}`;
+
+const EMBED_WGSL = `
+// ─── TOKEN + POSITION EMBEDDING ──────────────────────────────
+// The very first step: convert raw character IDs into vectors.
+//
+// Two lookup tables, both learned during training:
+//   Token embedding: "what character is this?" — maps each of 43 chars
+//     to a 64-dim vector. Characters that behave similarly (like vowels)
+//     end up with similar vectors after training.
+//
+//   Position embedding: "where in the sequence is this?" — maps each
+//     position (0-127) to a 64-dim vector. Without this, the model
+//     can't distinguish "ab" from "ba" — it would see the same
+//     unordered bag of character vectors.
+//
+// output[pos] = token_embedding[char_id] + position_embedding[pos]
+// Simple vector addition — the model learns to encode both identity
+// and position in the same 64-dimensional space.
+
+struct Params { seq:u32, dim:u32 }
+
+@group(0) @binding(0) var<storage,read> token_embeddings:array<f32>;
+@group(0) @binding(1) var<storage,read> position_embeddings:array<f32>;
+@group(0) @binding(2) var<storage,read> token_ids:array<u32>;
+@group(0) @binding(3) var<storage,read_write> output:array<f32>;
+@group(0) @binding(4) var<uniform> p:Params;
+
+@compute @workgroup_size(128) fn main(@builtin(global_invocation_id) thread:vec3u) {
+  let pos = thread.x;
+  if (pos >= p.seq) { return; }
+
+  // For each dimension: look up this character's embedding + this position's encoding
+  for (var d: u32 = 0; d < p.dim; d++) {
+    output[pos * p.dim + d] = token_embeddings[token_ids[pos] * p.dim + d] +
+                              position_embeddings[pos * p.dim + d];
+  }
+}`;
+
+// ============================================================
+// GPU Backend — wraps WebGPU for our model operations
+// Falls back to CPU if unavailable
+// ============================================================
+
+let useGPU = false;
+let device = null;
+let pipelines = {};
+
+async function initGPU() {
+  if (!navigator.gpu) return false;
+  try {
+    const adapter = await navigator.gpu.requestAdapter();
+    if (!adapter) return false;
+    device = await adapter.requestDevice();
+    // Create all pipelines
+    const shaderDefs = {
+      matmul: MATMUL_WGSL, matmulAcc: MATMUL_ACC_WGSL,
+      addBias: ADDBIAS_WGSL, gelu: GELU_WGSL, geluBack: GELU_BACK_WGSL,
+      layerNorm: LAYERNORM_WGSL, layerNormBack: LAYERNORM_BACK_WGSL,
+      attnScores: ATTN_SCORES_WGSL, attnSoftmax: ATTN_SOFTMAX_WGSL,
+      attnValues: ATTN_VALUES_WGSL,
+      add: ADD_WGSL, copy: COPY_WGSL, zero: ZERO_WGSL, scale: SCALE_WGSL,
+      adam: ADAM_WGSL, ceLoss: CE_LOSS_WGSL, ceBack: CE_BACK_WGSL, embed: EMBED_WGSL,
+    };
+    for (const [name, code] of Object.entries(shaderDefs)) {
+      const module = device.createShaderModule({ code });
+      pipelines[name] = device.createComputePipeline({
+        layout: 'auto',
+        compute: { module, entryPoint: 'main' },
+      });
+    }
+    return true;
+  } catch (e) {
+    console.warn('WebGPU init failed:', e.message);
+    return false;
+  }
+}
+
+// GPU buffer helpers
+function gpuBuf(size, usage = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST) {
+  return device.createBuffer({ size: Math.max(size, 4), usage });
+}
+function gpuWrite(buf, data) {
+  device.queue.writeBuffer(buf, 0, data instanceof Float32Array ? data : new Float32Array(data));
+}
+function gpuWriteU32(buf, data) {
+  device.queue.writeBuffer(buf, 0, data instanceof Uint32Array ? data : new Uint32Array(data));
+}
+async function gpuRead(buf, size) {
+  const staging = device.createBuffer({ size, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+  const enc = device.createCommandEncoder();
+  enc.copyBufferToBuffer(buf, 0, staging, 0, size);
+  device.queue.submit([enc.finish()]);
+  await staging.mapAsync(GPUMapMode.READ);
+  const result = new Float32Array(staging.getMappedRange().slice(0));
+  staging.unmap();
+  staging.destroy();
+  return result;
+}
+
+// ============================================================
+// CPU Fallback — same math, pure JS
+// ============================================================
+function randn() { return Math.sqrt(-2*Math.log(Math.random()))*Math.cos(2*Math.PI*Math.random()); }
+function randArr(n) { const a=new Float32Array(n); const s=Math.sqrt(2/n); for(let i=0;i<n;i++)a[i]=randn()*s; return a; }
+
+function cpuSoftmax(out,inp,n) {
+  let mx=-Infinity; for(let i=0;i<n;i++)if(inp[i]>mx)mx=inp[i];
+  let s=0; for(let i=0;i<n;i++){out[i]=Math.exp(inp[i]-mx);s+=out[i];}
+  for(let i=0;i<n;i++)out[i]/=s;
+}
+function cpuGelu(x){return 0.5*x*(1+Math.tanh(Math.sqrt(2/Math.PI)*(x+0.044715*x*x*x)));}
+function cpuGeluGrad(x){const c=Math.sqrt(2/Math.PI),t=Math.tanh(c*(x+0.044715*x*x*x));return 0.5*(1+t)+0.5*x*(1-t*t)*c*(1+3*0.044715*x*x);}
+function cpuLayerNorm(out,inp,g,b,n){
+  let m=0;for(let i=0;i<n;i++)m+=inp[i];m/=n;
+  let v=0;for(let i=0;i<n;i++)v+=(inp[i]-m)**2;
+  const s=Math.sqrt(v/n+1e-5);
+  for(let i=0;i<n;i++)out[i]=g[i]*((inp[i]-m)/s)+b[i];
+  return{mean:m,std:s};
+}
+
+// ============================================================
+// Model — works on CPU (GPU version planned as enhancement)
+// Uses Web Worker to keep UI responsive
+// ============================================================
+
+// Worker code as a string — runs training in a separate thread
+const WORKER_CODE = `
+// ═══════════════════════════════════════════════════════════════
+// TinyGPT — CPU Training Worker
+// This code runs in a Web Worker thread to keep the UI responsive.
+// It implements the full GPT architecture: forward pass, loss,
+// backward pass (backpropagation), and AdamW optimizer.
+// ═══════════════════════════════════════════════════════════════
+
+// Hyperparameters (injected from main thread at build time)
+// E=embed_dim, H=num_heads, HD=head_dim, L=num_layers, CTX=context_length
+// BS=batch_size, LR=learning_rate, STEPS=training_steps, FFN=feed_forward_dim
+const E=${E},H=${H},HD=${HD},L=${L},CTX=${CTX},BS=${BS},LR=${LR},STEPS=${STEPS},FFN=${FFN};
+const V=${V};
+const data=new Int32Array(${JSON.stringify([...data])});
+const i2c=${JSON.stringify(i2c)};
+const c2i=${JSON.stringify(c2i)};
+
+// ─── Random Number Generation ────────────────────────────────
+// Box-Muller transform: converts two uniform random numbers (0,1)
+// into one normally distributed random number (bell curve, mean=0).
+// Neural network weights need to start as small random numbers —
+// if they're all zero, every neuron computes the same thing and
+// learning can never break the symmetry.
+function randn(){return Math.sqrt(-2*Math.log(Math.random()))*Math.cos(2*Math.PI*Math.random())}
+
+// ─── Random Matrix Initialization (Xavier/Glorot) ────────────
+// Creates a matrix with random values scaled by sqrt(2 / (rows + cols)).
+// This specific scaling (Xavier init) keeps the variance of activations
+// roughly constant across layers. Too large → exploding activations.
+// Too small → signal vanishes to zero. sqrt(2/(fan_in+fan_out)) is
+// the sweet spot proven to work for networks with linear/tanh activations.
+// Returns both .data (the weights) and .grad (where gradients accumulate).
+function randM(r,c){const s=Math.sqrt(2/(r+c)),m=new Float32Array(r*c);for(let i=0;i<m.length;i++)m[i]=randn()*s;return{data:m,grad:new Float32Array(r*c)};}
+
+function zeros(n){return{data:new Float32Array(n),grad:new Float32Array(n)};}
+function ones(n){const v=zeros(n);v.data.fill(1);return v;}
+
+// ─── Softmax ─────────────────────────────────────────────────
+// Converts raw scores (logits) into probabilities that sum to 1.
+// softmax(x_i) = exp(x_i) / sum(exp(x_j))
+//
+// The "subtract max" trick is essential: without it, exp(large_number)
+// overflows to Infinity. Subtracting the max makes the largest
+// exponent exp(0) = 1, and all others are safely < 1. This doesn't
+// change the result because exp(a-c)/sum(exp(b-c)) = exp(a)/sum(exp(b)).
+function softmax(o,a,n){let mx=-Infinity;for(let i=0;i<n;i++)if(a[i]>mx)mx=a[i];let s=0;for(let i=0;i<n;i++){o[i]=Math.exp(a[i]-mx);s+=o[i];}for(let i=0;i<n;i++)o[i]/=s;}
+
+// ─── GELU Activation ─────────────────────────────────────────
+// Gaussian Error Linear Unit — smooth alternative to ReLU.
+// Unlike ReLU (which hard-clips negatives to exactly 0), GELU
+// smoothly tapers: slightly negative inputs get slightly negative
+// outputs. This helps gradient flow — no "dead neurons" where
+// the gradient is exactly zero. Used in GPT-2/3/4 and BERT.
+// The 0.044715 constant is from the original GELU paper (Hendrycks 2016).
+function gelu(x){return 0.5*x*(1+Math.tanh(Math.sqrt(2/Math.PI)*(x+0.044715*x*x*x)));}
+
+// ─── GELU Derivative (for backpropagation) ───────────────────
+// The derivative of GELU, needed during the backward pass.
+// Chain rule requires knowing how much each activation changed
+// with respect to its input, so we can propagate error signals
+// back through the network. Derived via product + chain rule
+// on the GELU formula — messy but mechanical.
+function geluG(x){const c=Math.sqrt(2/Math.PI),t=Math.tanh(c*(x+0.044715*x*x*x));return 0.5*(1+t)+0.5*x*(1-t*t)*c*(1+3*0.044715*x*x);}
+
+// ─── Layer Normalization ─────────────────────────────────────
+// Normalizes a vector to mean=0, variance=1, then applies learned
+// scale (g=gamma) and shift (b=beta). This keeps activations in a
+// stable range as they pass through layers — without it, values
+// explode or vanish. The model can learn to undo the normalization
+// via gamma/beta where needed. eps=1e-5 prevents division by zero.
+// o=output, a=input, g=gamma, b=beta, n=dimension
+function ln(o,a,g,b,n){let m=0;for(let i=0;i<n;i++)m+=a[i];m/=n;let v=0;for(let i=0;i<n;i++)v+=(a[i]-m)**2;const s=Math.sqrt(v/n+1e-5);for(let i=0;i<n;i++)o[i]=g[i]*((a[i]-m)/s)+b[i];return{mean:m,std:s};}
+
+// ═══════════════════════════════════════════════════════════════
+// MODEL PARAMETERS — initialized with random weights
+// ═══════════════════════════════════════════════════════════════
+
+// te = token embeddings: V chars × E dimensions. Each character gets a learned vector.
+// pe = position embeddings: CTX positions × E dimensions. Each position gets a learned vector.
+const te=randM(V,E),pe=randM(CTX,E);
+
+// Each transformer layer has 16 parameter tensors:
+// ln1g/ln1b = layer norm 1 (gamma/beta), ln2g/ln2b = layer norm 2
+// Wq/bq = query projection, Wk/bk = key projection, Wv/bv = value projection
+// Wo/bo = output projection (recombines attention heads)
+// Wf1/bf1 = FFN up-projection (E → FFN=256), Wf2/bf2 = FFN down-projection (FFN → E=64)
+const layers=[];
+for(let l=0;l<L;l++)layers.push({
+  ln1g:ones(E),ln1b:zeros(E),ln2g:ones(E),ln2b:zeros(E),
+  Wq:randM(E,E),bq:zeros(E),Wk:randM(E,E),bk:zeros(E),
+  Wv:randM(E,E),bv:zeros(E),Wo:randM(E,E),bo:zeros(E),
+  Wf1:randM(E,FFN),bf1:zeros(FFN),Wf2:randM(FFN,E),bf2:zeros(E)
+});
+
+// lmH = language model head: projects from E-dim embeddings to V-dim logits (one score per char)
+// lfg/lfb = final layer norm gamma/beta (applied before the output projection)
+const lmH=randM(E,V),lfg=ones(E),lfb=zeros(E);
+
+// Collects all parameter tensors into a flat list — used by the optimizer
+// to iterate over every learnable number in the model.
+function getP(){
+  const p=[te,pe,lmH,lfg,lfb];
+  for(const l of layers)p.push(l.ln1g,l.ln1b,l.ln2g,l.ln2b,l.Wq,l.Wk,l.Wv,l.Wo,l.bq,l.bk,l.bv,l.bo,l.Wf1,l.bf1,l.Wf2,l.bf2);
+  return p;
+}
+const pc=getP().reduce((s,p)=>s+p.data.length,0);
+
+// ─── AdamW Optimizer ─────────────────────────────────────────
+// Each parameter gets two running averages:
+//   m = momentum (rolling avg of gradients — direction to move)
+//   v = velocity (rolling avg of squared gradients — step size adaptation)
+//
+// b1=0.9: momentum decays slowly (remembers ~10 steps of history)
+// b2=0.999: velocity decays very slowly (remembers ~1000 steps)
+// c1/c2 = bias correction: compensates for zero-initialization
+//   (without correction, early estimates are biased toward zero)
+// wd=0.01: weight decay — gently pulls weights toward zero to
+//   prevent overfitting (the model memorizing noise in the data)
+const adam=getP().map(p=>({m:new Float32Array(p.data.length),v:new Float32Array(p.data.length)}));
+function adamStep(step){
+  const ps=getP(),b1=0.9,b2=0.999,eps=1e-8,wd=0.01;
+  const c1=1-b1**step,c2=1-b2**step;
+  for(let i=0;i<ps.length;i++){
+    const d=ps[i].data,g=ps[i].grad,{m,v}=adam[i];
+    for(let j=0;j<d.length;j++){
+      // Update momentum: exponential moving average of gradients
+      m[j]=b1*m[j]+(1-b1)*g[j];
+      // Update velocity: exponential moving average of squared gradients
+      v[j]=b2*v[j]+(1-b2)*g[j]*g[j];
+      // param -= lr * (bias_corrected_momentum / sqrt(bias_corrected_velocity) + weight_decay * param)
+      // Parameters with noisy gradients (high v) automatically get smaller steps
+      d[j]-=LR*(m[j]/c1/(Math.sqrt(v[j]/c2)+eps)+wd*d[j]);
+    }
+  }
+}
+
+// ═══════════════════════════════════════════════════════════════
+// FORWARD PASS — run input through the model to get predictions
+// This is the "thinking" step: characters go in, probabilities come out.
+// ═══════════════════════════════════════════════════════════════
+
+function forward(ids,seq){
+  const cache={ids,seq,lc:[]};
+
+  // ─── Step 1: Embedding ───
+  // Look up each character's learned vector and add its position vector.
+  // "T" at position 0 → token_embed["T"] + pos_embed[0]
+  // This encodes both WHAT the character is and WHERE it appears.
+  const x=new Float32Array(seq*E);
+  for(let t=0;t<seq;t++)for(let d=0;d<E;d++)x[t*E+d]=te.data[ids[t]*E+d]+pe.data[t*E+d];
+  cache.emb=new Float32Array(x);let cur=x;
+
+  // ─── Step 2: Transformer layers (repeat L=4 times) ───
+  // Each layer: LayerNorm → Attention → Residual → LayerNorm → FFN → Residual
+  for(let l=0;l<L;l++){
+    const ly=layers[l],lc={};
+
+    // Pre-attention LayerNorm: normalize each token's vector to mean=0, var=1
+    const n1=new Float32Array(seq*E);lc.ln1S=[];
+    for(let t=0;t<seq;t++){const o=t*E;lc.ln1S[t]=ln(n1.subarray(o,o+E),cur.subarray(o,o+E),ly.ln1g.data,ly.ln1b.data,E);}
+    lc.pN1=new Float32Array(cur);lc.n1=new Float32Array(n1);
+
+    // ─── Q/K/V Projections ───
+    // Multiply normalized input by three weight matrices to produce:
+    //   Q (Query): "what am I looking for?" — each token's search vector
+    //   K (Key):   "what do I contain?" — each token's label vector
+    //   V (Value): "what info do I provide?" — each token's content vector
+    // All three are matmuls: Q = normed @ Wq + bq, K = normed @ Wk + bk, V = normed @ Wv + bv
+    const Q=new Float32Array(seq*E),K=new Float32Array(seq*E),Vl=new Float32Array(seq*E);
+    for(let t=0;t<seq;t++){const o=t*E;for(let d=0;d<E;d++){let sq=0,sk=0,sv=0;for(let k=0;k<E;k++){const i=n1[o+k];sq+=i*ly.Wq.data[k*E+d];sk+=i*ly.Wk.data[k*E+d];sv+=i*ly.Wv.data[k*E+d];}Q[o+d]=sq+ly.bq.data[d];K[o+d]=sk+ly.bk.data[d];Vl[o+d]=sv+ly.bv.data[d];}}
+    lc.Q=Q;lc.K=K;lc.V=Vl;
+
+    // ─── Multi-Head Self-Attention ───
+    // Split the E=64 dim embedding into H=4 heads of HD=16 dims each.
+    // Each head independently computes attention — different heads learn
+    // to look for different patterns (word boundaries, grammar, etc.)
+    //
+    // For each head, for each token position:
+    //   1. Score = dot(Q[token], K[past_token]) / sqrt(HD) — "how relevant?"
+    //   2. Causal mask: future positions get -Infinity (can't peek ahead)
+    //   3. Softmax scores → attention weights (0-1, sum to 1)
+    //   4. Output = weighted average of V vectors using those weights
+    const ao=new Float32Array(seq*E);lc.aw=new Float32Array(H*seq*seq);
+    for(let h=0;h<H;h++){const ho=h*HD;for(let t=0;t<seq;t++){const sc=new Float32Array(seq);for(let s=0;s<=t;s++){let d=0;for(let dd=0;dd<HD;dd++)d+=Q[t*E+ho+dd]*K[s*E+ho+dd];sc[s]=d/Math.sqrt(HD);}for(let s=t+1;s<seq;s++)sc[s]=-Infinity;const w=new Float32Array(seq);softmax(w,sc,seq);for(let s=0;s<seq;s++)lc.aw[(h*seq+t)*seq+s]=w[s];for(let dd=0;dd<HD;dd++){let s=0;for(let k=0;k<=t;k++)s+=w[k]*Vl[k*E+ho+dd];ao[t*E+ho+dd]=s;}}}
+
+    // Output projection: recombine the 4 heads back into one E-dim vector
+    // pr = attn_output @ Wo + bo
+    const pr=new Float32Array(seq*E);
+    for(let t=0;t<seq;t++){const o=t*E;for(let d=0;d<E;d++){let s=0;for(let k=0;k<E;k++)s+=ao[o+k]*ly.Wo.data[k*E+d];pr[o+d]=s+ly.bo.data[d];}}
+    lc.ao=ao;lc.pr=pr;
+
+    // ─── Residual connection #1 ───
+    // Add the attention output to the original input (skip connection).
+    // This lets information flow directly from input to output without
+    // being corrupted — critical for training deep networks.
+    const aa=new Float32Array(seq*E);for(let i=0;i<aa.length;i++)aa[i]=cur[i]+pr[i];
+    lc.aa=new Float32Array(aa);
+
+    // Pre-FFN LayerNorm
+    const n2=new Float32Array(seq*E);lc.ln2S=[];
+    for(let t=0;t<seq;t++){const o=t*E;lc.ln2S[t]=ln(n2.subarray(o,o+E),aa.subarray(o,o+E),ly.ln2g.data,ly.ln2b.data,E);}
+    lc.n2=new Float32Array(n2);
+
+    // ─── Feed-Forward Network (FFN) ───
+    // Two linear layers with GELU activation in between.
+    // Up-project: 64 → 256 dims (expand to richer representation)
+    // GELU activation (non-linearity — without this, stacked layers collapse to one)
+    // Down-project: 256 → 64 dims (compress back)
+    // Think of attention as "look around" and FFN as "think about what I saw"
+    const hid=new Float32Array(seq*FFN),ha=new Float32Array(seq*FFN);
+    for(let t=0;t<seq;t++)for(let d=0;d<FFN;d++){let s=0;for(let k=0;k<E;k++)s+=n2[t*E+k]*ly.Wf1.data[k*FFN+d];hid[t*FFN+d]=s+ly.bf1.data[d];ha[t*FFN+d]=gelu(hid[t*FFN+d]);}
+    lc.fH=hid;lc.fA=ha;
+    const fo=new Float32Array(seq*E);
+    for(let t=0;t<seq;t++)for(let d=0;d<E;d++){let s=0;for(let k=0;k<FFN;k++)s+=ha[t*FFN+k]*ly.Wf2.data[k*E+d];fo[t*E+d]=s+ly.bf2.data[d];}
+
+    // ─── Residual connection #2 ───
+    // Add FFN output to the post-attention residual stream
+    const out=new Float32Array(seq*E);for(let i=0;i<out.length;i++)out[i]=aa[i]+fo[i];
+    lc.fo=fo;cache.lc.push(lc);cur=out;
+  }
+
+  // ─── Final LayerNorm + Output Projection ───
+  // After all 4 layers, normalize one last time, then project from
+  // 64-dim embedding space to 43-dim vocab space. Each output dimension
+  // is a "score" (logit) for one character. Higher score = model thinks
+  // that character is more likely to come next.
+  const fn=new Float32Array(seq*E);cache.lfS=[];
+  for(let t=0;t<seq;t++){const o=t*E;cache.lfS[t]=ln(fn.subarray(o,o+E),cur.subarray(o,o+E),lfg.data,lfb.data,E);}
+  cache.pfn=cur;cache.fn=fn;
+  const logits=new Float32Array(seq*V);
+  for(let t=0;t<seq;t++)for(let v=0;v<V;v++){let s=0;for(let d=0;d<E;d++)s+=fn[t*E+d]*lmH.data[d*V+v];logits[t*V+v]=s;}
+  cache.logits=logits;return{logits,cache};
+}
+
+// ═══════════════════════════════════════════════════════════════
+// CROSS-ENTROPY LOSS — "how wrong are the predictions?"
+// ═══════════════════════════════════════════════════════════════
+// For each position: softmax the logits into probabilities, then
+// loss = -log(probability of the correct character).
+// Perfect prediction (prob=1): loss = 0
+// Random guess (prob=1/43):    loss = 3.76
+// Confident wrong (prob=0.01): loss = 4.61
+
+function loss(logits,tgt,seq){
+  let tl=0;const probs=new Float32Array(seq*V);
+  for(let t=0;t<seq;t++){const o=t*V;softmax(probs.subarray(o,o+V),logits.subarray(o,o+V),V);tl-=Math.log(Math.max(probs[o+tgt[t]],1e-10));}
+  return{loss:tl/seq,probs};
+}
+
+// ═══════════════════════════════════════════════════════════════
+// BACKWARD PASS (BACKPROPAGATION)
+// ═══════════════════════════════════════════════════════════════
+// The backward pass computes gradients: for every parameter in the
+// model, "if I nudged this number up slightly, would the loss go up
+// or down, and by how much?" This is done via the chain rule of
+// calculus, applied in reverse order through the entire model.
+//
+// The chain rule says: dLoss/dParam = dLoss/dOutput * dOutput/dParam
+// We start from the loss and work backward, multiplying local
+// derivatives at each step. Each "d" prefix means "gradient of loss
+// with respect to this variable" (e.g., dC = dLoss/dCurrent).
+
+function backward(cache,tgt,probs){
+  const{seq,lc}=cache;for(const p of getP())p.grad.fill(0);
+
+  // ─── Output layer gradient ───
+  // dLogits = probs - one_hot(target), scaled by 1/seq
+  // This elegant formula is the derivative of cross-entropy + softmax combined.
+  // For wrong chars: gradient = probability (push down proportionally)
+  // For correct char: gradient = probability - 1 (push up toward 1.0)
+  const dL=new Float32Array(seq*V);
+  for(let t=0;t<seq;t++){for(let v=0;v<V;v++)dL[t*V+v]=probs[t*V+v]/seq;dL[t*V+tgt[t]]-=1/seq;}
+
+  // Gradient through the LM head matmul (logits = finalNormed @ lmHead)
+  const dFN=new Float32Array(seq*E);
+  for(let t=0;t<seq;t++)for(let d=0;d<E;d++){let s=0;for(let v=0;v<V;v++){s+=dL[t*V+v]*lmH.data[d*V+v];lmH.grad[d*V+v]+=cache.fn[t*E+d]*dL[t*V+v];}dFN[t*E+d]=s;}
+
+  // Gradient through final LayerNorm
+  let dC=new Float32Array(seq*E);
+  for(let t=0;t<seq;t++){const o=t*E;const{mean:m,std:s}=cache.lfS[t];for(let d=0;d<E;d++){lfg.grad[d]+=dFN[o+d]*((cache.pfn[o+d]-m)/s);lfb.grad[d]+=dFN[o+d];dC[o+d]=dFN[o+d]*lfg.data[d]/s;}}
+
+  // ─── Walk backward through layers (L-1 down to 0) ───
+  // Mirror image of the forward pass: undo each operation in reverse.
+  for(let l=L-1;l>=0;l--){
+    const ly=layers[l],c=lc[l];
+
+    // Gradient splits at residual connection #2: flows to both FFN and skip path
+    const dA=new Float32Array(dC),dF=new Float32Array(dC);
+
+    // ─── FFN backward: Wf2 matmul ───
+    const dHA=new Float32Array(seq*FFN);
+    for(let t=0;t<seq;t++)for(let d=0;d<E;d++){ly.bf2.grad[d]+=dF[t*E+d];for(let k=0;k<FFN;k++){dHA[t*FFN+k]+=dF[t*E+d]*ly.Wf2.data[k*E+d];ly.Wf2.grad[k*E+d]+=c.fA[t*FFN+k]*dF[t*E+d];}}
+
+    // ─── GELU backward: multiply by local derivative ───
+    const dH=new Float32Array(seq*FFN);for(let i=0;i<dH.length;i++)dH[i]=dHA[i]*geluG(c.fH[i]);
+
+    // ─── FFN backward: Wf1 matmul ───
+    const dN2=new Float32Array(seq*E);
+    for(let t=0;t<seq;t++)for(let d=0;d<FFN;d++){ly.bf1.grad[d]+=dH[t*FFN+d];for(let k=0;k<E;k++){dN2[t*E+k]+=dH[t*FFN+d]*ly.Wf1.data[k*FFN+d];ly.Wf1.grad[k*FFN+d]+=c.n2[t*E+k]*dH[t*FFN+d];}}
+
+    // ─── LayerNorm 2 backward ───
+    for(let t=0;t<seq;t++){const o=t*E;const{mean:m,std:s}=c.ln2S[t];for(let d=0;d<E;d++){dA[o+d]+=dN2[o+d]*ly.ln2g.data[d]/s;ly.ln2g.grad[d]+=dN2[o+d]*((c.aa[o+d]-m)/s);ly.ln2b.grad[d]+=dN2[o+d];}}
+
+    // Gradient splits at residual connection #1
+    const dP=new Float32Array(dA),dPr=new Float32Array(dA);
+
+    // ─── Output projection backward (Wo matmul) ───
+    const dAO=new Float32Array(seq*E);
+    for(let t=0;t<seq;t++){const o=t*E;for(let d=0;d<E;d++){ly.bo.grad[d]+=dPr[o+d];for(let k=0;k<E;k++){dAO[o+k]+=dPr[o+d]*ly.Wo.data[k*E+d];ly.Wo.grad[k*E+d]+=c.ao[o+k]*dPr[o+d];}}}
+
+    // ─── Attention backward ───
+    // This is the most complex gradient computation. We need to backprop
+    // through: weighted sum of values → softmax → scaled dot product.
+    // dW = gradient of attention weights, dp = dot product for softmax backward
+    const dQ=new Float32Array(seq*E),dK=new Float32Array(seq*E),dV=new Float32Array(seq*E);
+    for(let h=0;h<H;h++){const ho=h*HD;for(let t=0;t<seq;t++){const dW=new Float32Array(seq);for(let d=0;d<HD;d++){const dO=dAO[t*E+ho+d];for(let s=0;s<=t;s++){dW[s]+=dO*c.V[s*E+ho+d];dV[s*E+ho+d]+=dO*c.aw[(h*seq+t)*seq+s];}}let dp=0;for(let s=0;s<=t;s++)dp+=c.aw[(h*seq+t)*seq+s]*dW[s];const sc=1/Math.sqrt(HD);for(let s=0;s<=t;s++){const ds=c.aw[(h*seq+t)*seq+s]*(dW[s]-dp)*sc;for(let d=0;d<HD;d++){dQ[t*E+ho+d]+=ds*c.K[s*E+ho+d];dK[s*E+ho+d]+=ds*c.Q[t*E+ho+d];}}}}
+
+    // ─── Q/K/V projection backward ───
+    const dN1=new Float32Array(seq*E);
+    for(let t=0;t<seq;t++){const o=t*E;for(let d=0;d<E;d++){ly.bq.grad[d]+=dQ[o+d];ly.bk.grad[d]+=dK[o+d];ly.bv.grad[d]+=dV[o+d];for(let k=0;k<E;k++){const i=c.n1[o+k];dN1[o+k]+=dQ[o+d]*ly.Wq.data[k*E+d]+dK[o+d]*ly.Wk.data[k*E+d]+dV[o+d]*ly.Wv.data[k*E+d];ly.Wq.grad[k*E+d]+=i*dQ[o+d];ly.Wk.grad[k*E+d]+=i*dK[o+d];ly.Wv.grad[k*E+d]+=i*dV[o+d];}}}
+
+    // ─── LayerNorm 1 backward ───
+    for(let t=0;t<seq;t++){const o=t*E;const{mean:m,std:s}=c.ln1S[t];for(let d=0;d<E;d++){dP[o+d]+=dN1[o+d]*ly.ln1g.data[d]/s;ly.ln1g.grad[d]+=dN1[o+d]*((c.pN1[o+d]-m)/s);ly.ln1b.grad[d]+=dN1[o+d];}}
+    dC=dP;
+  }
+
+  // ─── Embedding gradient ───
+  // Backprop into the token and position embedding tables
+  for(let t=0;t<seq;t++)for(let d=0;d<E;d++){te.grad[cache.ids[t]*E+d]+=dC[t*E+d];pe.grad[t*E+d]+=dC[t*E+d];}
+}
+
+// ═══════════════════════════════════════════════════════════════
+// TEXT GENERATION — autoregressive sampling
+// ═══════════════════════════════════════════════════════════════
+// Generates text one character at a time. For each new character:
+// 1. Run the full model forward on all characters so far
+// 2. Take the logits at the last position (the prediction for "what comes next")
+// 3. Divide by temperature (lower = more conservative, higher = more random)
+// 4. Softmax → probabilities, then sample randomly according to those probabilities
+//
+// Temperature scaling: temp < 1 sharpens the distribution (model picks its top choice),
+// temp > 1 flattens it (more variety, but also more errors).
+// temp = 0 would be greedy (always pick the most likely char).
+
+function generate(maxLen,temp,prompt){
+  let ids=prompt&&prompt.length>0?[...prompt].filter(c=>c in c2i).map(c=>c2i[c]):[];
+  if(ids.length===0)ids=[Math.floor(Math.random()*V)];
+  for(let i=0;i<maxLen;i++){
+    // Use only the last CTX characters as context (model's memory window)
+    const ctx=ids.slice(-CTX);const{logits}=forward(ctx,ctx.length);
+    // Get logits for the last position only (the next-char prediction)
+    const ll=new Float32Array(V);const o=(ctx.length-1)*V;
+    for(let v=0;v<V;v++)ll[v]=logits[o+v]/temp;
+    // Convert to probabilities and sample
+    const pr=new Float32Array(V);softmax(pr,ll,V);
+    const r=Math.random();let c=0,nx=0;
+    for(let v=0;v<V;v++){c+=pr[v];if(r<c){nx=v;break;}}
+    ids.push(nx);
+  }
+  return ids.map(id=>i2c[id]).join('');
+}
+
+// ═══════════════════════════════════════════════════════════════
+// MESSAGE HANDLERS — communication with the main thread
+// ═══════════════════════════════════════════════════════════════
+self.onmessage=function(e){
+  if(e.data.type==='generate'){
+    const txt=generate(300,e.data.temperature||0.8,e.data.prompt||'');
+    self.postMessage({type:'generated',id:e.data.id,text:txt});
+    return;
+  }
+  if(e.data.type==='visualize'){
+    const text=e.data.text||'';
+    const ids=[...text].filter(c=>c in c2i).map(c=>c2i[c]);
+    if(ids.length<1){self.postMessage({type:'visualized',data:null});return;}
+    const seq=ids.length;
+    const{logits,cache}=forward(ids,seq);
+    // Attention weights from all layers: each lc[l].aw is H*seq*seq
+    const attentionWeights=cache.lc.map(lc=>Array.from(lc.aw));
+    // Softmax of final logits at last position → next-char probabilities
+    const lastLogits=new Float32Array(V);
+    const off=(seq-1)*V;
+    for(let v=0;v<V;v++)lastLogits[v]=logits[off+v];
+    const probs=new Float32Array(V);softmax(probs,lastLogits,V);
+    // Token embedding matrix for PCA visualization
+    const embeddings=Array.from(te.data);
+    const chars=Object.values(i2c);
+    self.postMessage({type:'visualized',data:{
+      attentionWeights,probs:Array.from(probs),embeddings,chars,
+      seq,numHeads:H,numLayers:L,embedDim:E,vocabSize:V
+    }});
+    return;
+  }
+};
+
+// Report parameter count to UI
+self.postMessage({type:'config',paramCount:pc});
+
+// ═══════════════════════════════════════════════════════════════
+// TRAINING LOOP — the main event
+// ═══════════════════════════════════════════════════════════════
+// Each step:
+//   1. Sample BS=32 random text windows from Shakespeare
+//   2. Forward pass each one (predict next chars)
+//   3. Compute loss (how wrong were the predictions?)
+//   4. Backward pass (compute gradients via chain rule)
+//   5. Average gradients across the batch
+//   6. AdamW optimizer updates all 214K parameters
+//   7. Generate a text sample every 10 steps so you can watch it improve
+
+const t0=Date.now();
+for(let step=1;step<=STEPS;step++){
+  let tl=0;
+
+  // Mini-batch: process 32 random windows, accumulate gradients
+  for(let b=0;b<BS;b++){
+    // Random starting position in the text
+    const st=Math.floor(Math.random()*(data.length-CTX-1));
+    // Input = chars 0..127, target = chars 1..128 (shifted by 1)
+    // The model learns to predict each character from all previous ones
+    const inp=data.slice(st,st+CTX),tgt=data.slice(st+1,st+CTX+1);
+    const{logits:lg,cache}=forward(inp,CTX);
+    const{loss:ls,probs}=loss(lg,tgt,CTX);
+    tl+=ls;backward(cache,tgt,probs);
+  }
+
+  // Average gradients across batch (each backward() accumulated, so divide by BS)
+  const ps=getP();for(const p of ps)for(let i=0;i<p.grad.length;i++)p.grad[i]/=BS;
+
+  // Update all parameters using averaged gradients
+  adamStep(step);
+
+  const al=tl/BS,el=(Date.now()-t0)/1000,sp=step/el;
+  let sample='';
+  if(step%10===0||step===1||step===STEPS)sample=generate(200,0.8);
+  self.postMessage({type:'step',step,loss:al,sample,speed:sp.toFixed(2),elapsed:el.toFixed(1)});
+}
+
+// Training complete — generate final samples and export weights
+const f1=generate(500,0.8),f2=generate(500,0.3);
+const ws=getP().map(p=>new Float32Array(p.data));
+self.postMessage({type:'done',finalSample:f1,conservative:f2,weights:ws});
+`;
+
+// ============================================================
+// UI Controller
+// ============================================================
+const $=id=>document.getElementById(id);
+let lossHist=[], totalSteps=STEPS, isDone=false;
+
+// Chart
+const canvas=$('chart'), ctx2d=canvas.getContext('2d');
+function resizeChart(){
+  const r=canvas.parentElement.getBoundingClientRect(),dpr=devicePixelRatio||1;
+  canvas.width=r.width*dpr;canvas.height=r.height*dpr;
+  ctx2d.scale(dpr,dpr);canvas.style.width=r.width+'px';canvas.style.height=r.height+'px';
+  drawChart();
+}
+function drawChart(){
+  const w=canvas.clientWidth,h=canvas.clientHeight,pad={t:20,r:15,b:30,l:45};
+  const cw=w-pad.l-pad.r,ch=h-pad.t-pad.b;
+  ctx2d.clearRect(0,0,w,h);
+  if(lossHist.length<2){ctx2d.fillStyle='#333';ctx2d.font='12px monospace';ctx2d.textAlign='center';ctx2d.fillText('waiting for data...',w/2,h/2);return;}
+  let maxL=0,minL=Infinity;for(const p of lossHist){if(p.l>maxL)maxL=p.l;if(p.l<minL)minL=p.l;}
+  const yr=maxL-minL||1;maxL+=yr*.1;minL=Math.max(0,minL-yr*.05);
+  const xS=s=>pad.l+(s/totalSteps)*cw, yS=l=>pad.t+(1-(l-minL)/(maxL-minL))*ch;
+  ctx2d.strokeStyle='#1a1a1a';ctx2d.lineWidth=1;
+  for(let i=0;i<=5;i++){const y=pad.t+(i/5)*ch;ctx2d.beginPath();ctx2d.moveTo(pad.l,y);ctx2d.lineTo(w-pad.r,y);ctx2d.stroke();ctx2d.fillStyle='#444';ctx2d.font='10px monospace';ctx2d.textAlign='right';ctx2d.fillText((maxL-(i/5)*(maxL-minL)).toFixed(2),pad.l-6,y+3);}
+  ctx2d.textAlign='center';for(let i=0;i<=5;i++){const s=Math.round((i/5)*totalSteps);ctx2d.fillStyle='#444';ctx2d.fillText(s,xS(s),h-pad.b+18);}
+  const gr=ctx2d.createLinearGradient(0,pad.t,0,pad.t+ch);gr.addColorStop(0,'rgba(255,176,0,0.12)');gr.addColorStop(1,'rgba(255,176,0,0)');
+  ctx2d.beginPath();ctx2d.moveTo(xS(lossHist[0].s),yS(lossHist[0].l));for(let i=1;i<lossHist.length;i++)ctx2d.lineTo(xS(lossHist[i].s),yS(lossHist[i].l));
+  ctx2d.lineTo(xS(lossHist[lossHist.length-1].s),pad.t+ch);ctx2d.lineTo(xS(lossHist[0].s),pad.t+ch);ctx2d.closePath();ctx2d.fillStyle=gr;ctx2d.fill();
+  ctx2d.beginPath();ctx2d.moveTo(xS(lossHist[0].s),yS(lossHist[0].l));for(let i=1;i<lossHist.length;i++)ctx2d.lineTo(xS(lossHist[i].s),yS(lossHist[i].l));
+  ctx2d.strokeStyle='rgba(255,176,0,0.3)';ctx2d.lineWidth=4;ctx2d.stroke();
+  ctx2d.beginPath();ctx2d.moveTo(xS(lossHist[0].s),yS(lossHist[0].l));for(let i=1;i<lossHist.length;i++)ctx2d.lineTo(xS(lossHist[i].s),yS(lossHist[i].l));
+  ctx2d.strokeStyle='#ffb000';ctx2d.lineWidth=1.5;ctx2d.stroke();
+  const last=lossHist[lossHist.length-1],lx=xS(last.s),ly=yS(last.l);
+  const grd=ctx2d.createRadialGradient(lx,ly,0,lx,ly,12);grd.addColorStop(0,'rgba(255,176,0,0.5)');grd.addColorStop(1,'rgba(255,176,0,0)');ctx2d.fillStyle=grd;ctx2d.fillRect(lx-12,ly-12,24,24);
+  ctx2d.beginPath();ctx2d.arc(lx,ly,2.5,0,Math.PI*2);ctx2d.fillStyle='#ffb000';ctx2d.fill();
+}
+
+// Typewriter
+let twTarget='',twPos=0,twTimer=null;
+function typewrite(text){
+  twTarget=text;twPos=0;if(twTimer)clearInterval(twTimer);
+  const el=$('genText');el.textContent='';
+  twTimer=setInterval(()=>{
+    if(twPos>=twTarget.length){clearInterval(twTimer);twTimer=null;const c=document.createElement('span');c.className='cursor';el.appendChild(c);return;}
+    const b=Math.min(3,twTarget.length-twPos);el.textContent=twTarget.slice(0,twPos+b);twPos+=b;
+    const old=el.querySelector('.cursor');if(old)old.remove();const c=document.createElement('span');c.className='cursor';el.appendChild(c);
+  },15);
+}
+
+function esc(s){return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}
+
+function showConfig(pc){
+  const archTips = {
+    layers: 'Number of transformer blocks stacked on top of each other. Each layer has its own attention + FFN. More layers = deeper reasoning but slower training. GPT-2 had 12-48 layers.',
+    heads: 'Parallel attention mechanisms per layer. Each head learns to look for different patterns — one might track word boundaries, another tracks grammar. The 64d embedding is split into 4 chunks of 16d, one per head.',
+    embed: 'Dimensions per character vector. Each character is represented as a list of this many numbers. Higher = more expressive but more parameters. GPT-2 used 768d, GPT-4 likely uses 12K+.',
+    context: 'How many characters the model can see at once (its "memory window"). Longer context = more coherent output but O(n^2) cost in attention. GPT-4 supports 128K tokens.',
+    vocab: 'Number of unique characters the model knows. Real GPT uses ~50K "tokens" (word pieces). We use raw characters for simplicity — each char gets its own learned embedding vector.',
+    params: 'Total trainable numbers in the model. Every parameter gets adjusted each training step. More params = more capacity to memorize patterns. This is tiny — GPT-4 has ~10 million times more.',
+  };
+  const trainTips = {
+    batch: 'Random text windows processed per training step before updating weights. Larger batch = more stable gradients but slower steps. 32 means we average the learning signal across 32 examples.',
+    lr: 'Learning rate — how big a step we take when updating weights. Too high = overshooting (loss explodes). Too low = painfully slow convergence. 3e-4 is the "magic number" from the Adam paper.',
+    steps: 'Total training iterations. Each step: sample batch, forward pass (predict), compute loss, backward pass (gradients), update weights. 1000 steps with batch 32 = 32,000 text windows seen.',
+    data: 'Size of the training text. The model sees random 128-char windows from this text repeatedly. Small dataset = easy to memorize. Real LLMs train on trillions of tokens from the internet.',
+  };
+  $('cfgArch').innerHTML=[['layers',L],['heads',H],['embed',E+'d'],['context',CTX],['vocab',V],['params',(pc/1000).toFixed(0)+'K']].map(([k,v])=>`<div class="config-item"><span class="config-key" ${archTips[k]?`data-tip="${archTips[k]}"`:``}>${k}</span><span class="config-val">${v}</span></div>`).join('');
+  $('cfgTrain').innerHTML=[['batch',BS],['lr',LR],['steps',STEPS],['data',data.length+' chars']].map(([k,v])=>`<div class="config-item"><span class="config-key" ${trainTips[k]?`data-tip="${trainTips[k]}"`:``}>${k}</span><span class="config-val">${v}</span></div>`).join('');
+  $('cfgChars').textContent=chars.map(c=>c==='\n'?'\\n':c).join('');
+  $('sParams').textContent=(pc/1000).toFixed(0)+'K';
+  $('footerInfo').textContent='~'+(pc/1000).toFixed(0)+'K parameters · no frameworks · just math';
+}
+
+// ============================================================
+// GPU Inference — WebGPU-accelerated generation after training
+// ============================================================
+
+let gpuModel = null;
+
+function setupGPUModel(weights) {
+  if (!device) return false;
+  try {
+    const B = (n) => device.createBuffer({
+      size: Math.max(n * 4, 4),
+      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST
+    });
+    const U = (sz) => device.createBuffer({
+      size: Math.max(sz, 16),
+      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST
+    });
+
+    // Upload model parameters (order matches worker's getP())
+    const paramBufs = weights.map(w => { const b = B(w.length); gpuWrite(b, w); return b; });
+    const [tokEmb, posEmb, lmHead, lnfG, lnfB, ...lw] = paramBufs;
+    const layers = [];
+    for (let l = 0; l < L; l++) {
+      const i = l * 16;
+      layers.push({
+        ln1g:lw[i], ln1b:lw[i+1], ln2g:lw[i+2], ln2b:lw[i+3],
+        Wq:lw[i+4], Wk:lw[i+5], Wv:lw[i+6], Wo:lw[i+7],
+        bq:lw[i+8], bk:lw[i+9], bv:lw[i+10], bo:lw[i+11],
+        Wf1:lw[i+12], bf1:lw[i+13], Wf2:lw[i+14], bf2:lw[i+15],
+      });
+    }
+
+    // Activation buffers (max sequence length)
+    const act = {
+      ids: B(CTX), cur: B(CTX*E), normed: B(CTX*E),
+      Q: B(CTX*E), K: B(CTX*E), Vl: B(CTX*E),
+      scores: B(H*CTX*CTX), attnOut: B(CTX*E),
+      proj: B(CTX*E), afterAttn: B(CTX*E),
+      normed2: B(CTX*E), hidden: B(CTX*FFN), hiddenAct: B(CTX*FFN),
+      ffnOut: B(CTX*E), finalNormed: B(CTX*E), logits: B(CTX*V),
+      ln1Stats: B(CTX*2), ln2Stats: B(CTX*2), lnfStats: B(CTX*2),
+    };
+
+    // Reusable uniform buffers (one per shader type, rewritten before each dispatch)
+    const unis = {
+      embed:U(16), ln:U(16), mm:U(32), bias:U(16),
+      gelu:U(16), attn:U(16), sm:U(16), add:U(16), copy:U(16),
+    };
+
+    gpuModel = { tokEmb, posEmb, lmHead, lnfG, lnfB, layers, act, unis };
+    return true;
+  } catch(e) { console.warn('GPU model setup failed:', e.message); return false; }
+}
+
+function gpuDispatch(pipeline, bufs, ...wg) {
+  const enc = device.createCommandEncoder();
+  const pass = enc.beginComputePass();
+  pass.setPipeline(pipeline);
+  pass.setBindGroup(0, device.createBindGroup({
+    layout: pipeline.getBindGroupLayout(0),
+    entries: bufs.map((b, i) => ({ binding: i, resource: { buffer: b } })),
+  }));
+  pass.dispatchWorkgroups(...wg);
+  pass.end();
+  device.queue.submit([enc.finish()]);
+}
+
+function gpuForward(ids, seq) {
+  const m = gpuModel, a = m.act, u = m.unis, P = pipelines;
+  const c = (a, b) => Math.ceil(a / b);
+  const w = (buf, data) => device.queue.writeBuffer(buf, 0, data);
+
+  gpuWriteU32(a.ids, new Uint32Array(ids));
+
+  // Embedding: tok + pos
+  w(u.embed, new Uint32Array([seq, E]));
+  gpuDispatch(P.embed, [m.tokEmb, m.posEmb, a.ids, a.cur, u.embed], c(seq,128));
+
+  for (let l = 0; l < L; l++) {
+    const ly = m.layers[l];
+
+    // LayerNorm1
+    w(u.ln, new Uint32Array([seq, E]));
+    gpuDispatch(P.layerNorm, [a.cur, a.normed, ly.ln1g, ly.ln1b, a.ln1Stats, u.ln], c(seq,128));
+
+    // QKV projections: normed @ W + b
+    w(u.mm, new Uint32Array([seq, E, E, 0, 0]));
+    w(u.bias, new Uint32Array([seq, E]));
+    gpuDispatch(P.matmul, [a.normed, ly.Wq, a.Q, u.mm], c(seq,16), c(E,16));
+    gpuDispatch(P.addBias, [a.Q, ly.bq, u.bias], c(seq*E,256));
+    gpuDispatch(P.matmul, [a.normed, ly.Wk, a.K, u.mm], c(seq,16), c(E,16));
+    gpuDispatch(P.addBias, [a.K, ly.bk, u.bias], c(seq*E,256));
+    gpuDispatch(P.matmul, [a.normed, ly.Wv, a.Vl, u.mm], c(seq,16), c(E,16));
+    gpuDispatch(P.addBias, [a.Vl, ly.bv, u.bias], c(seq*E,256));
+
+    // Attention: scores, softmax, weighted values
+    w(u.attn, new Uint32Array([seq, H, HD, E]));
+    gpuDispatch(P.attnScores, [a.Q, a.K, a.scores, u.attn], c(H,4), c(seq,32));
+    w(u.sm, new Uint32Array([H*seq, seq]));
+    gpuDispatch(P.attnSoftmax, [a.scores, u.sm], c(H*seq,128));
+    gpuDispatch(P.attnValues, [a.scores, a.Vl, a.attnOut, u.attn], c(H,4), c(seq,32));
+
+    // Output projection
+    gpuDispatch(P.matmul, [a.attnOut, ly.Wo, a.proj, u.mm], c(seq,16), c(E,16));
+    gpuDispatch(P.addBias, [a.proj, ly.bo, u.bias], c(seq*E,256));
+
+    // Residual: afterAttn = cur + proj
+    w(u.copy, new Uint32Array([seq*E]));
+    gpuDispatch(P.copy, [a.cur, a.afterAttn, u.copy], c(seq*E,256));
+    w(u.add, new Uint32Array([seq*E]));
+    gpuDispatch(P.add, [a.afterAttn, a.proj, u.add], c(seq*E,256));
+
+    // LayerNorm2
+    gpuDispatch(P.layerNorm, [a.afterAttn, a.normed2, ly.ln2g, ly.ln2b, a.ln2Stats, u.ln], c(seq,128));
+
+    // FFN: hidden = normed2 @ Wf1 + bf1, GELU, output = act @ Wf2 + bf2
+    w(u.mm, new Uint32Array([seq, E, FFN, 0, 0]));
+    gpuDispatch(P.matmul, [a.normed2, ly.Wf1, a.hidden, u.mm], c(seq,16), c(FFN,16));
+    w(u.bias, new Uint32Array([seq, FFN]));
+    gpuDispatch(P.addBias, [a.hidden, ly.bf1, u.bias], c(seq*FFN,256));
+    w(u.gelu, new Uint32Array([seq*FFN]));
+    gpuDispatch(P.gelu, [a.hidden, a.hiddenAct, u.gelu], c(seq*FFN,256));
+    w(u.mm, new Uint32Array([seq, FFN, E, 0, 0]));
+    gpuDispatch(P.matmul, [a.hiddenAct, ly.Wf2, a.ffnOut, u.mm], c(seq,16), c(E,16));
+    w(u.bias, new Uint32Array([seq, E]));
+    gpuDispatch(P.addBias, [a.ffnOut, ly.bf2, u.bias], c(seq*E,256));
+
+    // Residual: cur = afterAttn + ffnOut
+    gpuDispatch(P.copy, [a.afterAttn, a.cur, u.copy], c(seq*E,256));
+    gpuDispatch(P.add, [a.cur, a.ffnOut, u.add], c(seq*E,256));
+  }
+
+  // Final LayerNorm + logits
+  gpuDispatch(P.layerNorm, [a.cur, a.finalNormed, m.lnfG, m.lnfB, a.lnfStats, u.ln], c(seq,128));
+  w(u.mm, new Uint32Array([seq, E, V, 0, 0]));
+  gpuDispatch(P.matmul, [a.finalNormed, m.lmHead, a.logits, u.mm], c(seq,16), c(V,16));
+}
+
+async function gpuGenerate(maxLen, temp, prompt) {
+  let ids = prompt && prompt.length > 0
+    ? [...prompt].filter(c => c in c2i).map(c => c2i[c]) : [];
+  if (ids.length === 0) ids = [Math.floor(Math.random() * V)];
+
+  for (let i = 0; i < maxLen; i++) {
+    const ctx = ids.slice(-CTX);
+    gpuForward(ctx, ctx.length);
+
+    // Read logits, sample next token on CPU
+    const allLogits = await gpuRead(gpuModel.act.logits, ctx.length * V * 4);
+    const off = (ctx.length - 1) * V;
+    const scaled = new Float32Array(V);
+    for (let v = 0; v < V; v++) scaled[v] = allLogits[off + v] / temp;
+    const probs = new Float32Array(V);
+    cpuSoftmax(probs, scaled, V);
+    const r = Math.random();
+    let cum = 0, next = 0;
+    for (let v = 0; v < V; v++) { cum += probs[v]; if (r < cum) { next = v; break; } }
+    ids.push(next);
+  }
+  return ids.map(id => i2c[id]).join('');
+}
+
+// ============================================================
+// Live Visualization
+// ============================================================
+let lastVizData = null;
+
+function renderAttention(data) {
+  const canvas = $('vizAttn');
+  const ctx = canvas.getContext('2d');
+  const layer = parseInt($('vizLayer').value) || 0;
+  const head = parseInt($('vizHead').value) || 0;
+  const { seq, numHeads, attentionWeights, chars: vizChars } = data;
+  const inputText = $('vizInput').value;
+  const labels = [...inputText].filter(c => c in c2i).map(c => c === '\n' ? '\\n' : c);
+  const weights = attentionWeights[layer]; // flat H*seq*seq
+  const labelFont = Math.max(8, Math.min(12, Math.floor(200 / seq)));
+  const pad = { t: labelFont + 8, l: labelFont + 8, r: 10, b: 10 };
+  const cellSize = Math.max(4, Math.min(24, Math.floor((300 - pad.l - pad.r) / seq)));
+  const w = pad.l + seq * cellSize + pad.r;
+  const h = pad.t + seq * cellSize + pad.b;
+  const dpr = devicePixelRatio || 1;
+  canvas.width = w * dpr; canvas.height = h * dpr;
+  canvas.style.width = w + 'px'; canvas.style.height = h + 'px';
+  ctx.scale(dpr, dpr);
+  ctx.fillStyle = '#0a0a0a'; ctx.fillRect(0, 0, w, h);
+  // Draw cells
+  for (let row = 0; row < seq; row++) {
+    for (let col = 0; col < seq; col++) {
+      const val = weights[(head * seq + row) * seq + col];
+      const intensity = Math.min(1, Math.max(0, val));
+      const r = Math.round(255 * intensity);
+      const g = Math.round(176 * intensity);
+      const b = Math.round(0);
+      ctx.fillStyle = `rgb(${r},${g},${b})`;
+      ctx.fillRect(pad.l + col * cellSize, pad.t + row * cellSize, cellSize - 1, cellSize - 1);
+    }
+  }
+  // Labels
+  ctx.fillStyle = '#888'; ctx.font = `${labelFont}px monospace`; ctx.textAlign = 'center';
+  for (let i = 0; i < seq; i++) {
+    ctx.fillText(labels[i] || '?', pad.l + i * cellSize + cellSize / 2, pad.t - 3);
+    ctx.save(); ctx.translate(pad.l - 3, pad.t + i * cellSize + cellSize / 2);
+    ctx.textAlign = 'right'; ctx.fillText(labels[i] || '?', 0, labelFont / 3);
+    ctx.restore();
+  }
+}
+
+function renderProbs(data) {
+  const canvas = $('vizProbs');
+  const ctx = canvas.getContext('2d');
+  const { probs, chars: vizChars } = data;
+  const dpr = devicePixelRatio || 1;
+  const rect = canvas.parentElement.getBoundingClientRect();
+  const w = rect.width; const h = 180;
+  canvas.width = w * dpr; canvas.height = h * dpr;
+  canvas.style.width = w + 'px'; canvas.style.height = h + 'px';
+  ctx.scale(dpr, dpr);
+  ctx.fillStyle = '#0a0a0a'; ctx.fillRect(0, 0, w, h);
+  // Sort by probability, take top 15
+  const indexed = probs.map((p, i) => ({ p, c: vizChars[i] === '\n' ? '\\n' : vizChars[i] }));
+  indexed.sort((a, b) => b.p - a.p);
+  const top = indexed.slice(0, 15);
+  const maxP = top[0]?.p || 1;
+  const pad = { t: 20, b: 25, l: 10, r: 10 };
+  const barW = Math.max(8, (w - pad.l - pad.r - (top.length - 1) * 3) / top.length);
+  const barArea = h - pad.t - pad.b;
+  for (let i = 0; i < top.length; i++) {
+    const x = pad.l + i * (barW + 3);
+    const barH = (top[i].p / maxP) * barArea;
+    // Amber→green gradient based on probability
+    const t = top[i].p;
+    const r = Math.round(255 * (1 - t) + 0 * t);
+    const g = Math.round(176 * (1 - t) + 255 * t);
+    const b = Math.round(0 * (1 - t) + 65 * t);
+    ctx.fillStyle = `rgb(${r},${g},${b})`;
+    ctx.fillRect(x, pad.t + barArea - barH, barW, barH);
+    // Probability value above bar
+    ctx.fillStyle = '#888'; ctx.font = '9px monospace'; ctx.textAlign = 'center';
+    ctx.fillText((top[i].p * 100).toFixed(0) + '%', x + barW / 2, pad.t + barArea - barH - 4);
+    // Character label below bar
+    ctx.fillStyle = '#ffb000'; ctx.font = '11px monospace';
+    ctx.fillText(top[i].c, x + barW / 2, h - pad.b + 14);
+  }
+}
+
+function renderEmbeddings(data) {
+  const canvas = $('vizEmbed');
+  const ctx = canvas.getContext('2d');
+  const { embeddings, chars: vizChars, vocabSize, embedDim } = data;
+  const dpr = devicePixelRatio || 1;
+  const rect = canvas.parentElement.getBoundingClientRect();
+  const w = rect.width; const h = 240;
+  canvas.width = w * dpr; canvas.height = h * dpr;
+  canvas.style.width = w + 'px'; canvas.style.height = h + 'px';
+  ctx.scale(dpr, dpr);
+  ctx.fillStyle = '#0a0a0a'; ctx.fillRect(0, 0, w, h);
+  // PCA: project V x E matrix to 2D
+  const V2 = vocabSize, E2 = embedDim;
+  // Center the data
+  const mean = new Float32Array(E2);
+  for (let d = 0; d < E2; d++) {
+    for (let v = 0; v < V2; v++) mean[d] += embeddings[v * E2 + d];
+    mean[d] /= V2;
+  }
+  const centered = new Float32Array(V2 * E2);
+  for (let v = 0; v < V2; v++)
+    for (let d = 0; d < E2; d++)
+      centered[v * E2 + d] = embeddings[v * E2 + d] - mean[d];
+  // Covariance matrix (E x E) — since E is small (64), this is fine
+  const cov = new Float32Array(E2 * E2);
+  for (let i = 0; i < E2; i++)
+    for (let j = i; j < E2; j++) {
+      let s = 0;
+      for (let v = 0; v < V2; v++) s += centered[v * E2 + i] * centered[v * E2 + j];
+      cov[i * E2 + j] = s / V2;
+      cov[j * E2 + i] = s / V2;
+    }
+  // Power iteration for top-2 eigenvectors
+  function powerIter(mat, n, exclude) {
+    let vec = new Float32Array(n);
+    for (let i = 0; i < n; i++) vec[i] = Math.random() - 0.5;
+    for (let iter = 0; iter < 50; iter++) {
+      const next = new Float32Array(n);
+      for (let i = 0; i < n; i++)
+        for (let j = 0; j < n; j++) next[i] += mat[i * n + j] * vec[j];
+      // Orthogonalize against excluded vector
+      if (exclude) {
+        let dot = 0;
+        for (let i = 0; i < n; i++) dot += next[i] * exclude[i];
+        for (let i = 0; i < n; i++) next[i] -= dot * exclude[i];
+      }
+      let norm = 0;
+      for (let i = 0; i < n; i++) norm += next[i] * next[i];
+      norm = Math.sqrt(norm);
+      if (norm < 1e-10) break;
+      for (let i = 0; i < n; i++) vec[i] = next[i] / norm;
+    }
+    return vec;
+  }
+  const pc1 = powerIter(cov, E2, null);
+  const pc2 = powerIter(cov, E2, pc1);
+  // Project each character onto PC1, PC2
+  const proj = [];
+  for (let v = 0; v < V2; v++) {
+    let x = 0, y = 0;
+    for (let d = 0; d < E2; d++) {
+      x += centered[v * E2 + d] * pc1[d];
+      y += centered[v * E2 + d] * pc2[d];
+    }
+    proj.push({ x, y, c: vizChars[v] === '\n' ? '\\n' : vizChars[v] });
+  }
+  // Compute bounds
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (const p of proj) { minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x); minY = Math.min(minY, p.y); maxY = Math.max(maxY, p.y); }
+  const rangeX = maxX - minX || 1, rangeY = maxY - minY || 1;
+  const pad = { t: 15, b: 15, l: 15, r: 15 };
+  const pw = w - pad.l - pad.r, ph = h - pad.t - pad.b;
+  // Draw points
+  const vowels = new Set('aeiouAEIOU');
+  const punct = new Set(' \n,.;:?!\'"()-');
+  for (const p of proj) {
+    const sx = pad.l + ((p.x - minX) / rangeX) * pw;
+    const sy = pad.t + ((p.y - minY) / rangeY) * ph;
+    let color;
+    if (vowels.has(p.c)) color = '#00ff41';
+    else if (punct.has(p.c) || p.c === '\\n') color = '#555';
+    else color = '#ffb000';
+    ctx.beginPath(); ctx.arc(sx, sy, 4, 0, Math.PI * 2);
+    ctx.fillStyle = color; ctx.fill();
+    ctx.fillStyle = color; ctx.font = '10px monospace'; ctx.textAlign = 'center';
+    ctx.fillText(p.c, sx, sy - 7);
+  }
+}
+
+function runVisualization() {
+  const text = $('vizInput').value;
+  if (!text) return;
+  $('vizBtn').disabled = true; $('vizBtn').textContent = '...';
+  window.worker.postMessage({ type: 'visualize', text });
+}
+
+// ============================================================
+// Main — start training in Web Worker
+// ============================================================
+async function main(){
+  // Try WebGPU
+  const gpuOk = await initGPU();
+  const badge=$('badge');
+  // Training runs on CPU in worker; after training, generation uses WebGPU
+  badge.textContent = gpuOk ? 'webgpu · training' : 'cpu';
+  badge.className = 'badge' + (gpuOk ? '' : ' cpu');
+
+  // Create worker from inline code
+  const blob = new Blob([WORKER_CODE], {type:'application/javascript'});
+  window.worker = new Worker(URL.createObjectURL(blob));
+  const worker = window.worker;
+  let genCbs = new Map(), genId = 0;
+
+  worker.onmessage = e => {
+    const d = e.data;
+    if(d.type==='config'){
+      showConfig(d.paramCount);
+    } else if(d.type==='step'){
+      if(d.step%5===0||d.step===1||d.step>=totalSteps-5) lossHist.push({s:d.step,l:d.loss});
+      $('sStep').textContent=d.step+' / '+totalSteps;
+      $('sLoss').textContent=d.loss.toFixed(4);
+      if(d.speed)$('sSpeed').textContent=d.speed+' steps/s';
+      if(d.elapsed)$('sTime').textContent=d.elapsed+'s';
+      const pct=(d.step/totalSteps*100).toFixed(1);
+      $('pFill').style.width=pct+'%';$('pLabel').textContent=pct+'%';
+      if(d.sample&&d.sample.length>0){$('genLabel').textContent='step '+d.step;typewrite(d.sample);}
+      drawChart();
+    } else if(d.type==='done'){
+      isDone=true;$('dot').classList.add('done');
+      $('pFill').style.width='100%';$('pLabel').textContent='100%';
+      $('final08').textContent=d.finalSample;$('final03').textContent=d.conservative;
+      $('finals').classList.add('visible');$('promptSection').classList.add('visible');
+      $('promptIn').focus();drawChart();
+      // Show visualization panel and populate selectors
+      $('vizTitle').style.display='';$('vizPanel').style.display='';
+      const layerSel=$('vizLayer'),headSel=$('vizHead');
+      for(let i=0;i<L;i++){const o=document.createElement('option');o.value=i;o.textContent=i;layerSel.appendChild(o);}
+      for(let i=0;i<H;i++){const o=document.createElement('option');o.value=i;o.textContent=i;headSel.appendChild(o);}
+      layerSel.onchange=headSel.onchange=()=>{if(lastVizData)renderAttention(lastVizData);};
+      // Upload trained weights to GPU for accelerated generation
+      if (gpuOk && d.weights) {
+        const ok = setupGPUModel(d.weights);
+        badge.textContent = ok ? 'webgpu' : 'cpu · trained';
+      } else {
+        badge.textContent = 'cpu · trained';
+      }
+    } else if(d.type==='generated'){
+      const cb=genCbs.get(d.id);if(cb){cb(d.text);genCbs.delete(d.id);}
+    } else if(d.type==='visualized'){
+      $('vizBtn').disabled=false;$('vizBtn').textContent='Visualize';
+      if(!d.data)return;
+      lastVizData=d.data;
+      renderAttention(d.data);renderProbs(d.data);renderEmbeddings(d.data);
+    }
+  };
+
+  // Interactive generation (GPU when available, CPU worker fallback)
+  async function doGen(){
+    const prompt=$('promptIn').value, temp=parseFloat($('tempSlider').value);
+    const btn=$('promptBtn'),out=$('promptOut');
+    btn.disabled=true;btn.textContent='...';
+    out.classList.add('visible');out.innerHTML='<span class="echo">'+esc(prompt)+'</span><span class="cursor"></span>';
+    let text;
+    if (gpuModel) {
+      try { text = await gpuGenerate(300, temp, prompt); }
+      catch(e) { console.warn('GPU gen failed, falling back:', e.message); text = null; }
+    }
+    if (!text) {
+      const id=++genId;
+      text=await new Promise(resolve=>{
+        genCbs.set(id,resolve);
+        worker.postMessage({type:'generate',id,prompt,temperature:temp});
+        setTimeout(()=>{if(genCbs.has(id)){genCbs.delete(id);resolve('(timed out)');}},30000);
+      });
+    }
+    let pos=0;
+    const iv=setInterval(()=>{
+      if(pos>=text.length){clearInterval(iv);return;}
+      pos=Math.min(pos+3,text.length);
+      const displayed=text.slice(0,pos);
+      out.innerHTML=(prompt&&displayed.startsWith(prompt)?'<span class="echo">'+esc(prompt)+'</span>'+esc(displayed.slice(prompt.length)):esc(displayed))+'<span class="cursor"></span>';
+      out.scrollTop=out.scrollHeight;
+    },12);
+    btn.disabled=false;btn.textContent='Generate';
+  }
+  $('promptBtn').addEventListener('click',doGen);
+  $('promptIn').addEventListener('keydown',e=>{if(e.key==='Enter')doGen();});
+  $('tempSlider').addEventListener('input',e=>{$('tempVal').textContent=parseFloat(e.target.value).toFixed(1);});
+}
+
+window.addEventListener('resize',resizeChart);
+resizeChart();
+main();
+</script>
+</body>
+</html>

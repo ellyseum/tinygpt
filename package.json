@@ -1,0 +1,30 @@
+{
+  "name": "tinygpt",
+  "version": "1.0.0",
+  "description": "Build a GPT from scratch in pure JavaScript. Zero dependencies. Watch it learn in real time.",
+  "type": "module",
+  "bin": {
+    "tinygpt": "./gpt.mjs"
+  },
+  "files": [
+    "gpt.mjs",
+    "index.html"
+  ],
+  "keywords": [
+    "gpt",
+    "transformer",
+    "machine-learning",
+    "neural-network",
+    "llm",
+    "deep-learning",
+    "attention",
+    "educational",
+    "zero-dependencies"
+  ],
+  "author": "Ellyseum",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ellyseum/tinygpt"
+  }
+}
