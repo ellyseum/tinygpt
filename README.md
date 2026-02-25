@@ -9,6 +9,8 @@ A complete GPT transformer built from scratch in pure JavaScript. No frameworks,
 
 Train it on any text, watch it learn character by character in a live dashboard, then generate text interactively. The architecture is identical to GPT-2/3/4 at toy scale: multi-head causal attention, pre-norm residual blocks, GELU activations, AdamW optimizer. Everything a real transformer does, visible and hackable.
 
+![TinyGPT Training Dashboard](screenshot.png)
+
 ## Quick Start
 
 ```bash
