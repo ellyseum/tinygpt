@@ -1,0 +1,19 @@
+# Test infrastructure (playwright is a dev-only test dep — keeps the
+# zero-dependency promise of the runtime intact)
+node_modules/
+test-results/
+playwright-report/
+
+# Logs / OS noise
+*.log
+.DS_Store
+Thumbs.db
+
+# Editor cruft
+.vscode/
+.idea/
+*.swp
+
+# Local-only training output
+/checkpoints/
+/runs/
