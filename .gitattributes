@@ -1,0 +1,4 @@
+# index.html is ~75% JavaScript and ~23% WGSL embedded in <script> blocks;
+# the HTML scaffolding is a small minority. Reclassify so GitHub's language
+# bar reflects what the file actually contains.
+index.html linguist-language=JavaScript
