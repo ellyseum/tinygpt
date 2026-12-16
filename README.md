@@ -1,16 +1,13 @@
 # TinyGPT
 
-**A complete GPT transformer built from scratch in pure JavaScript. No frameworks. No libraries. No dependencies. Just math.**
-
 [![CI](https://github.com/ellyseum/tinygpt/actions/workflows/ci.yml/badge.svg)](https://github.com/ellyseum/tinygpt/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
+[![License: MIT](https://img.shields.io/github/license/ellyseum/tinygpt)](./LICENSE)
 [![Node.js](https://img.shields.io/badge/node-%3E%3D18-brightgreen.svg)](https://nodejs.org)
-[![Zero Dependencies](https://img.shields.io/badge/runtime%20deps-0-blue.svg)](#zero-dependencies)
+[![Runtime dependencies: 0](https://img.shields.io/badge/runtime%20deps-0-blue.svg)](#zero-dependencies)
 [![Parameters](https://img.shields.io/badge/parameters-~214K-orange.svg)](#architecture)
-[![WebGPU](https://img.shields.io/badge/WebGPU-accelerated-7c3aed.svg)](#webgpu-acceleration)
-[![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](./CONTRIBUTING.md)
+[![WebGPU](https://img.shields.io/badge/WebGPU-inference-7c3aed.svg)](#webgpu-acceleration)
 
-Train it on any text, watch it learn character by character in a live dashboard, then generate text interactively. The architecture is identical to GPT-2/3/4 at toy scale: multi-head causal attention, pre-norm residual blocks, GELU activations, AdamW optimizer. Everything a real transformer does — visible and hackable.
+A character-level GPT transformer in pure JavaScript with no frameworks and no dependencies. It trains on any text file, streams a live loss curve and generated samples to a browser dashboard, then generates text interactively. The architecture matches GPT-2 at toy scale: multi-head causal attention, pre-norm residual blocks, GELU activations and the AdamW optimizer.
 
 ![TinyGPT Training Dashboard](screenshot.png)
 
@@ -26,27 +23,27 @@ Train it on any text, watch it learn character by character in a live dashboard,
 - [WebGPU Acceleration](#webgpu-acceleration)
 - [Zero Dependencies](#zero-dependencies)
 - [Files](#files)
-- [Building from Source](#building-from-source)
 - [Performance](#performance)
-- [Contributing](#contributing)
 - [License](#license)
 
 ## Quick Start
 
 ```bash
-npx tinygpt
+git clone https://github.com/ellyseum/tinygpt.git
+cd tinygpt
+node gpt.mjs
 ```
 
-Opens a live training dashboard at `http://localhost:8080`. Training takes 2–5 minutes on a modern CPU.
+Requires Node.js 18 or newer. Serves a live training dashboard at `http://localhost:8080`. Training takes 2–5 minutes on a modern CPU.
 
 ## Usage
 
 ```bash
-npx tinygpt                     # Train on Shakespeare, open web dashboard
-npx tinygpt mytext.txt          # Train on your own text
-npx tinygpt --cli               # Train in terminal (no server)
-npx tinygpt --cli mytext.txt    # CLI mode with custom data
-npx tinygpt --port=3000         # Custom port for web dashboard
+node gpt.mjs                     # Train on Shakespeare, serve web dashboard
+node gpt.mjs mytext.txt          # Train on your own text
+node gpt.mjs --cli               # Train in terminal (no server)
+node gpt.mjs --cli mytext.txt    # CLI mode with custom data
+node gpt.mjs --port=3000         # Custom port for web dashboard
 ```
 
 ## What You Get
@@ -123,14 +120,14 @@ The web dashboard ships with **18 hand-written WGSL compute shaders** for GPU-ac
 This is a load-bearing claim. The runtime ships in two files (`gpt.mjs` + `index.html`) and pulls **nothing** at install time:
 
 ```bash
-$ npm ls --prod
+$ npm ls --omit=dev
 tinygpt@1.0.0
 └── (empty)
 ```
 
 CI enforces this on every push — if `dependencies` becomes non-empty, the build fails.
 
-`devDependencies` (Playwright, used for headless integration tests) are only installed when you clone for development. End users running `npx tinygpt` get nothing but the two files.
+`package.json` declares no `dependencies` and no `devDependencies`; cloning the repository gives you nothing but the two files.
 
 ## Files
 
@@ -138,20 +135,10 @@ CI enforces this on every push — if `dependencies` becomes non-empty, the buil
 |------|------|
 | `gpt.mjs` | Node.js entry point — training loop, HTTP server, SSE, worker thread, CLI mode |
 | `index.html` | Web dashboard — loss chart, visualizations, WebGPU shaders, interactive generation |
-
-Two files. That's it.
-
-## Building from Source
-
-There's no build step. It's vanilla JavaScript.
-
-```bash
-git clone https://github.com/ellyseum/tinygpt.git
-cd tinygpt
-node gpt.mjs
-```
-
-Requires Node.js 18+ (uses worker threads, ESM).
+| `package.json` | Package metadata; `bin` points at `gpt.mjs`, `dependencies` stays empty |
+| `.github/workflows/ci.yml` | Syntax check on Node 18/20/22, zero-dependency check, server smoke test, actionlint |
+| `CHANGELOG.md` | Release notes |
+| `screenshot.png` | Dashboard screenshot used above |
 
 ## Performance
 
@@ -163,16 +150,10 @@ Requires Node.js 18+ (uses worker threads, ESM).
 
 The CPU↔GPU gap grows with vocabulary size and context length. For a ~214K-param model with a 128-char window, the GPU win is real but not dramatic — the point of WebGPU here is to demonstrate that the same forward pass is implementable in WGSL, not to chase records.
 
-## Contributing
-
-PRs welcome. The bar:
-
-1. **Zero runtime dependencies** — CI enforces this.
-2. **Two-file runtime** — keep `gpt.mjs` + `index.html` as the deliverable.
-3. **Comment the math** — if you add a layer or shader, explain why it works.
-
-See [CONTRIBUTING.md](./CONTRIBUTING.md) for the full checklist.
-
 ## License
 
-[MIT](./LICENSE) © 2026 Ellyseum
+[MIT](./LICENSE) © 2026 Jocelyn Ellyse / Ellyseum
+
+---
+
+By [Ellyseum](https://github.com/ellyseum). This repository does not accept outside contributions; issues are welcome.
