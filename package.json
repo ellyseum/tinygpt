@@ -26,5 +26,8 @@
   "repository": {
     "type": "git",
     "url": "https://github.com/ellyseum/tinygpt"
+  },
+  "engines": {
+    "node": ">=18"
   }
 }
