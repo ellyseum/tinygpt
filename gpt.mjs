@@ -4,11 +4,11 @@
 // Zero dependencies. Just math. Watch it learn in real time.
 //
 // Usage:
-//   npx tinygpt                    → train on Shakespeare, open web UI
-//   npx tinygpt data.txt           → train on your own text
-//   npx tinygpt --cli              → train in terminal (no server)
-//   npx tinygpt --cli data.txt     → CLI mode with custom data
-//   npx tinygpt --port=3000        → custom port for web UI
+//   node gpt.mjs                    → train on Shakespeare, serve web UI
+//   node gpt.mjs data.txt           → train on your own text
+//   node gpt.mjs --cli              → train in terminal (no server)
+//   node gpt.mjs --cli data.txt     → CLI mode with custom data
+//   node gpt.mjs --port=3000        → custom port for web UI
 //
 // Architecture:
 //   Main thread  → HTTP server + SSE streaming

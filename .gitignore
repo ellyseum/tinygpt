@@ -17,3 +17,16 @@ Thumbs.db
 # Local-only training output
 /checkpoints/
 /runs/
+
+# Agentic development artifacts
+.claude/
+.cursor/
+.cursorrules
+CLAUDE.md
+AGENTS.md
+GEMINI.md
+.github/copilot-instructions.md
+.context/
+.omega/
+plans/
+docs/superpowers/
